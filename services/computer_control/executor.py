@@ -77,6 +77,7 @@ from services.computer_control.verification import (
     HoverVerifier,
     DragVerifier,
     ShortcutVerifier,
+    target_window_changed,
     VerificationResult,
 )
 
@@ -347,9 +348,12 @@ def _run(runner, request, element, window, handles, text, backend, evidence, bas
     refreshed = reobserve(cache.observation.app.pid)  # fresh observation: the old one is spent
     new_cache = ObservationCache(*refreshed, taken_monotonic=clock()) if refreshed else None
     changed = refreshed is not None and refreshed[0].fingerprint != cache.observation.fingerprint
-    if request.op is Op.CLICK_ELEMENT:                # independent second signal: the app's re-observed UI
+    if request.op is Op.CLICK_ELEMENT:                # independent second signal: the target window, re-observed
+        target_window = cache.observation.window_for(request.target.target) if request.target else None
+        window_changed = target_window_changed(cache.observation, refreshed[0] if refreshed else None, target_window)
+        evidence["target_window_changed"] = window_changed
         outcome = ClickVerifier().verify(control_changed=outcome.status is VerificationStatus.VERIFIED,
-                                         ui_changed=changed)
+                                         ui_changed=window_changed)
     elif request.op is Op.SHOW_CONTEXT_MENU:
         re_targets = refreshed[0].targets if refreshed else ()
         outcome = ContextMenuVerifier().verify(reobserved_targets=re_targets, fingerprint_changed=changed)

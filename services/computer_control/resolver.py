@@ -26,19 +26,6 @@ from services.computer_control.models import (
 )
 
 
-_RESOLVER_CALL_COUNT: int = 0
-
-
-def get_resolver_call_count() -> int:
-    return _RESOLVER_CALL_COUNT
-
-
-def reset_resolver_call_count() -> int:
-    global _RESOLVER_CALL_COUNT
-    _RESOLVER_CALL_COUNT = 0
-    return _RESOLVER_CALL_COUNT
-
-
 class TargetSpec(_Strict):
     """What a decision asks for. obs_id is the observation the request was made against."""
     obs_id: str = Field(..., min_length=1, max_length=64)
@@ -242,9 +229,6 @@ def _consistent(spec: TargetSpec, t: ObservedTarget) -> bool:
 
 def resolve(observation: Observation, spec: TargetSpec, utterance: Optional[str] = None) -> ResolutionOutcome:
     print("4 RESOLVE", flush=True)
-    global _RESOLVER_CALL_COUNT
-    _RESOLVER_CALL_COUNT += 1
-
     if spec.obs_id != observation.obs_id:
         return ResolutionOutcome(kind="STALE", reason="OBSERVATION_MISMATCH")
     targets = observation.targets

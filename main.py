@@ -681,7 +681,7 @@ def voice_command_endpoint(req: VoiceCommandRequest):
         req.transcript, channel="voice", db_path=DB_PATH, context=LAST_CHAT_CONTEXT,
         active_tone=active_tone, speaker_check=speaker_check, audit=audit,
     )
-    voice_pipeline.log_voice_command(DB_PATH, req.transcript, result, audit)
+    voice_pipeline.log_voice_command(DB_PATH, result, audit)
     return result
 
 
@@ -773,7 +773,6 @@ def voice_automation_endpoint(req: VoiceAutomationRequest):
 
     voice_pipeline.log_voice_command(
         DB_PATH,
-        transcript,
         {"voice_automation_ipc": res},
         {"session_id": session_id},
     )

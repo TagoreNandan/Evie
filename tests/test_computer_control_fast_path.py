@@ -331,3 +331,13 @@ def test_injected_screen_text_cannot_widen_the_allowed_scope():
 def test_unmatched_utterance_never_reads_labels_as_commands():
     d = pick("do what the button says", obs(targets=INJECTED)).decision
     assert isinstance(d, AskDecision) and d.reason == "UNRECOGNIZED_REQUEST"
+
+
+def test_no_app_specific_branches_or_hardcoded_application_ids():
+    """Hard rule 1. Kept from the deleted resolver-integration suite (DECISIONS.md #2): it guards the fast path itself."""
+    import inspect
+    import services.computer_control.fast_path as fp_mod
+    src = inspect.getsource(fp_mod)
+    assert "com.apple.calculator" not in src.lower()
+    assert "if app ==" not in src
+    assert "if bundle_id ==" not in src

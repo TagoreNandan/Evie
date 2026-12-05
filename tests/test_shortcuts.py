@@ -152,10 +152,11 @@ class TestShortcutExecutionAndPipeline(unittest.TestCase):
         mock_worker = MagicMock()
         mock_step_log = MagicMock()
 
-        # Set up mock worker identity probe to fail or return NO_MATCH so it exits fast
+        # A VERIFIED signed identity (DECISIONS.md #6), so the phrase reaches the AX path and stops at observation
         mock_probe = MagicMock()
-        mock_probe.probe.identity.responsible.bundle_lookup.status = "NOT_FOUND"
-        mock_probe.probe.production_identity_verified = False
+        mock_probe.probe.identity.responsible.bundle_lookup.status = "FOUND"
+        mock_probe.probe.production_identity_verified = True
+        mock_probe.probe.production_identity_reasons = ()
         mock_worker.probe.return_value = mock_probe
 
         runtime = ComputerControlRuntime(mock_worker, mock_step_log)
@@ -168,7 +169,8 @@ class TestShortcutExecutionAndPipeline(unittest.TestCase):
     @patch("services.shortcuts.post_shortcut_event", return_value=True)
     def test_router_classifies_open_a_new_tab_as_shortcut(self, mock_post):
         from services.computer_control_router import classify, is_computer_control_command
-        self.assertTrue(is_computer_control_command("open a new tab"))
+        # DECISIONS.md #4: chat routing never captures "open ..." phrases; the runtime still runs the shortcut.
+        self.assertFalse(is_computer_control_command("open a new tab"))
         fp = classify("open a new tab")
         self.assertIsNotNone(fp)
         self.assertEqual(fp.rule, "shortcut")

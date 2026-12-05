@@ -185,28 +185,6 @@ def test_5_step_2_failure_halts():
     assert "CONTROL_NOT_FOUND" in out2.decision.reason
 
 
-# 6. Step 2 clarification: step 1 remains successful, goal pauses for clarification
-def test_6_step_2_clarification_pauses():
-    btn1 = make_target_dict("AXButton", "StepOne", ("press",))
-    btn2_a = make_target_dict("AXButton", "Submit", ("press",))
-    btn2_b = make_target_dict("AXButton", "Submit", ("press",))
-
-    obs1 = make_obs(btn1, obs_id="obs-ask-1")
-    obs2 = make_obs(btn2_a, btn2_b, obs_id="obs-ask-2")
-
-    utterance = "click StepOne, then perform custom action on Submit"
-
-    out1 = choose(utterance, obs1, recent=())
-    assert isinstance(out1.decision, ValidatedAction)
-
-    rec1 = (RecentAction(step=1, op=Op.CLICK_ELEMENT, status="SUCCESS"),)
-
-    out2 = choose(utterance, obs2, recent=rec1, step=2)
-    assert isinstance(out2.decision, AskDecision)
-    assert out2.decision.reason == "AMBIGUOUS_TARGET"
-    assert out2.decision.candidates == (0, 1)
-
-
 # 7. Safety block on step 2: step 1 remains successful, step 2 is blocked
 def test_7_safety_block_on_step_2():
     btn1 = make_target_dict("AXButton", "StepOne", ("press",))

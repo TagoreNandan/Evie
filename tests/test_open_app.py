@@ -208,8 +208,8 @@ def test_voice_uses_the_same_router_without_verification_or_confirmation(db, fak
     assert "tool_proposal" not in voice and "proposal" not in voice
     with sqlite3.connect(db) as conn:
         assert conn.execute("SELECT COUNT(*) FROM calendar_actions").fetchone()[0] == 0
-        log = conn.execute("SELECT resolved_tool, resolved_parameters, speaker_verified, executed FROM voice_command_log").fetchall()
-    assert log == [("open_app", json.dumps({"app_name": "Safari"}), None, 1)]
+        log = conn.execute("SELECT resolved_tool, speaker_verified, executed FROM voice_command_log").fetchall()
+    assert log == [("open_app", None, 1)]                     # codes only (DECISIONS.md #7)
     assert [c["cmd"][-1] for c in fake_mac] == ["com.apple.Safari", "com.apple.Safari"]
 
 

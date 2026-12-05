@@ -65,3 +65,27 @@ def test_scroll_direction():
 def test_app_frontmost_goal():
     assert AppFrontmostGoal(TE).check(observation()) is True
     assert AppFrontmostGoal(CHROME.bundle_id).check(observation()) is False
+
+
+def test_press_is_verified_only_by_a_change_in_the_target_window():
+    """DECISIONS.md #1: a change in another window of the same app never verifies a press."""
+    from cc_fixtures import window
+    from services.computer_control.verification import target_window_changed, window_fingerprint
+    doc, palette = window(doc="doc-a"), window(doc="palette", main=False, focused=False)
+
+    def obs(doc_label, palette_label, windows=(doc, palette)):
+        targets = [dict(role="AXButton", label=doc_label, window_index=0)]
+        if len(windows) > 1:
+            targets.append(dict(role="AXButton", label=palette_label, window_index=1))
+        return observation(targets, win=windows[0], windows=windows)
+
+    before = obs("Bold", "Swatch")
+    assert window_fingerprint(before, doc) != window_fingerprint(before, palette)
+    assert target_window_changed(before, obs("Bold", "Swatch"), doc) is False         # nothing changed
+    assert target_window_changed(before, obs("Bold", "Swatch 2"), doc) is False       # only ANOTHER window changed
+    assert target_window_changed(before, obs("Bold 2", "Swatch"), doc) is True        # the target window changed
+    assert target_window_changed(before, obs("Swatch", None, windows=(palette,)), doc) is True   # target window closed
+    assert target_window_changed(before, None, doc) is False                          # no re-observation
+    assert target_window_changed(before, before, None) is False                       # no known target window
+    unseen = window(doc="never-observed")
+    assert target_window_changed(before, obs("Bold 2", "Swatch"), unseen) is False

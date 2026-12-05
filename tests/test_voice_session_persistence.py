@@ -73,8 +73,9 @@ def test_failed_command_does_not_end_the_session(service):
     assert c.command("s1", "open calculator", allow_autostart=False)["action_outcome"] == "EXECUTED"
     assert c.active_session_id == "s1" and svc.active_session_id == "s1"
 
-    r = c.command("s1", "press 2 plus 2", allow_autostart=False)            # bounded failure
-    assert r["status"] == "ERROR" and "control" in r["error"]
+    r = c.command("s1", "press 2 plus 2", allow_autostart=False)            # not found: asks (DECISIONS.md #5)
+    assert r["status"] == "CLARIFICATION_NEEDED" and r["action_outcome"] == "CLARIFICATION_NEEDED"
+    assert "couldn't find that control" in r["ask_reason"]
     assert c.active_session_id == "s1" and svc.active_session_id == "s1"
 
     r = c.command("s1", "explode", allow_autostart=False)                   # exception inside the service

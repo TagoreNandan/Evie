@@ -61,7 +61,7 @@ def test_fastpath_click_digit_direct_decision():
     assert res.decision["target_index"] == 1
 
 
-def test_fastpath_click_plus_no_match():
+def test_fastpath_click_plus_resolves_offline_to_add():
     target_add = TargetSummary(
         index=0,
         role="AXButton",
@@ -73,10 +73,11 @@ def test_fastpath_click_plus_no_match():
     )
     ci = make_ci("click plus", [target_add])
     res = fast_path(ci)
-    assert res.kind == "NO_MATCH"
+    assert res.kind == "DECISION"                         # DECISIONS.md #3: resolved offline, no model
+    assert res.decision["op"] == "click_element" and res.decision["target_index"] == 0
 
 
-def test_fastpath_click_minus_no_match():
+def test_fastpath_click_minus_resolves_offline_to_subtract():
     target_sub = TargetSummary(
         index=0,
         role="AXButton",
@@ -88,10 +89,11 @@ def test_fastpath_click_minus_no_match():
     )
     ci = make_ci("click minus", [target_sub])
     res = fast_path(ci)
-    assert res.kind == "NO_MATCH"
+    assert res.kind == "DECISION"                         # DECISIONS.md #3: resolved offline, no model
+    assert res.decision["op"] == "click_element" and res.decision["target_index"] == 0
 
 
-def test_fastpath_click_picture_role_conflict_no_match():
+def test_fastpath_click_picture_resolves_offline_to_the_exact_label():
     target_radio = TargetSummary(
         index=0,
         role="AXRadioButton",
@@ -111,7 +113,8 @@ def test_fastpath_click_picture_role_conflict_no_match():
     )
     ci = make_ci("click a picture", [target_radio, target_shutter])
     res = fast_path(ci)
-    assert res.kind == "NO_MATCH"
+    assert res.kind == "DECISION"                         # DECISIONS.md #3: resolved offline, no model
+    assert res.decision["op"] == "click_element" and res.decision["target_index"] == 0   # "picture", not "take photo"
 
 
 def test_fastpath_capture_image_no_match():

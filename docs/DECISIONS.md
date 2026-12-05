@@ -1,0 +1,80 @@
+# Decisions
+
+Owner rulings on design questions raised during the week 1 audit. Each entry says what was decided, why, and
+which code and tests it changed. Tests are changed only by a ruling here, never to make a failure go away.
+
+## 2026-12-05: Week 1 task 3 rulings
+
+### 1. A press is VERIFIED only by a fingerprint change within the target window
+
+- **Ruling:** A click or plain button press is VERIFIED only when the control's own state changes, or when the
+  fingerprint of the target's own window changes. A change in any other window of the same app does not count.
+  With no such change the result is INCONCLUSIVE / `NO_OBSERVABLE_CHANGE` (NOT_VERIFIABLE).
+- **Why:** The baseline reported VERIFIED for every Quartz click (`QUARTZ_CLICK_EXECUTED`) whether or not anything
+  happened. The earlier 74faa74 contract ("never verified") was stricter than needed: an observed AX change in the
+  target window is real evidence.
+- **Detail:** Windows are matched by stable identity (pid, document/title hash, role, subrole), not by index. A
+  target window that was observed before and is gone after (a dialog closed by its own button) counts as a change.
+- **Code:** `verification.window_fingerprint`, `verification.target_window_changed`, `executor._run`.
+- **Tests:** `test_computer_control_verification.py::test_press_is_verified_only_by_a_change_in_the_target_window`.
+
+### 2. Resolver-integration tests deleted: superseded by the v0.2 chooser
+
+- **Ruling:** Delete the tests for a fast path that routes clicks through the universal resolver (ordinals,
+  relational targets, ambiguity questions for free phrasing). That design was never built; the baseline only
+  disabled the fast-path click. The v0.2 TRD replaces it with tier 2 menu shortcuts, tier 2b fuzzy match and the
+  tier 3 index chooser (Apple on-device model).
+- **Code:** resolver call-counter instrumentation removed (`resolver.py`).
+- **Tests deleted:** `tests/test_fastpath_resolver_integration.py` (10 resolver tests),
+  `test_fastpath_selector_fallback_integration.py::test_5_ambiguous_candidates_asks`,
+  `test_fastpath_multistep_integration.py::test_6_step_2_clarification_pauses`.
+- **Test kept:** that file's hard-rule-1 guard (no app-specific branches or hard-coded bundle IDs in
+  `fast_path.py`) is not about the resolver design, so it moved unchanged to
+  `test_computer_control_fast_path.py::test_no_app_specific_branches_or_hardcoded_application_ids`.
+
+### 3. Fast-path semantic matches resolve offline
+
+- **Ruling:** When the fast path can resolve a click exactly (including spoken aliases such as minus → subtract,
+  plus → add), it decides offline instead of deferring to a model. Cheapest tier first (TRD 14.4), offline by
+  default (S6).
+- **Tests updated:** in `test_universal_fastpath_boundary_and_llm.py`, the three `*_no_match` tests now assert an
+  offline DECISION: `click_minus_resolves_offline_to_subtract`, `click_plus_resolves_offline_to_add`,
+  `click_picture_resolves_offline_to_the_exact_label` ("picture", not "take photo").
+
+### 4. Router capture policy restored to 74faa74
+
+- **Ruling:** Chat messages reach computer control only when they are unambiguously commands. Phrases starting
+  with "open", "write" or "enter" stay with the assistant's own tools (`_NOT_CAPTURED`), so "write a summary of my
+  findings" and "open findings" are not GUI commands.
+- **Code:** `computer_control_router.is_computer_control_command`, `is_strong_computer_control_command`,
+  `_NOT_CAPTURED`, `_STRONG` restored verbatim from 74faa74.
+- **Tests updated:** `test_shortcuts.py::test_router_classifies_open_a_new_tab_as_shortcut` now asserts "open a new
+  tab" is *not* captured by chat routing. The runtime still executes the shortcut, which the test also checks.
+
+### 5. Control not found asks a question
+
+- **Ruling:** When a command stops on `CONTROL_NOT_FOUND`, the service asks the user ("I couldn't find that
+  control. Which button should I click?") with `CLARIFICATION_NEEDED`, rather than returning an error. Evie still
+  never guesses (PRD F11), and the session stays open.
+- **Tests updated:** `test_voice_session_persistence.py::test_failed_command_does_not_end_the_session`.
+
+### 6. Router fall-through test uses a verified identity
+
+- **Ruling:** The test that checks unmatched phrases fall through to the AX path must use a verified signed
+  identity. With an unverified probe the runtime correctly stops at `IDENTITY_NOT_VERIFIED` before observing.
+- **Tests updated:** `test_shortcuts.py::test_router_falls_through_to_ax_on_unmatched_phrase` (probe fixture only;
+  its expected `OBSERVE_FAILED` outcome is unchanged).
+
+### 7. voice_command_log stores codes only; existing transcripts purged
+
+- **Ruling:** `voice_command_log` keeps `resolved_tool`, `speaker_verified`, `executed`, `rejected_reason` and
+  `created_at`. It no longer stores the transcript or tool parameters (TRD 14.2: transcripts are never written to
+  disk; TRD 18: logs hold codes only).
+- **Code:** `voice_pipeline.init_voice_command_log_table` migrates a legacy table in place: code columns are kept,
+  `raw_transcript` and `resolved_parameters` are dropped, and the file is `VACUUM`ed so the text is not left in
+  free pages. `log_voice_command` no longer accepts a transcript.
+- **Applied:** the local `evie.db` was migrated on 2026-12-05: 888 rows kept as codes only, integrity check ok.
+- **Not covered:** older copies of `evie.db` outside the working tree, such as the pre-purge `.git` backup at
+  `~/Desktop/Evie-git-backup-2026-12-05`, still contain transcripts until deleted.
+- **Tests:** `tests/test_voice_command_log_codes_only.py` (new); `test_speaker_verification.py` and
+  `test_open_app.py` updated to the codes-only schema.

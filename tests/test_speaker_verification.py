@@ -365,16 +365,14 @@ def test_voice_command_log_records_every_outcome(env, monkeypatch):
     read_only, mismatch, verified, unknown = rows
     assert read_only["resolved_tool"] == "get_security_score" and read_only["executed"] == 1
     assert read_only["speaker_verified"] is None and read_only["rejected_reason"] is None
-    assert token not in read_only["raw_transcript"] and "[REDACTED]" in read_only["raw_transcript"]
+    assert "raw_transcript" not in read_only and "resolved_parameters" not in read_only   # codes only (DECISIONS.md #7)
 
     assert mismatch["resolved_tool"] == "resolve_finding" and mismatch["speaker_verified"] == 0
     assert mismatch["executed"] == 0 and mismatch["rejected_reason"] == "SPEAKER_MISMATCH"
-    assert json.loads(mismatch["resolved_parameters"]) == {"finding_type": "secret", "id": finding_id, "status": "resolved"}
 
     assert verified["speaker_verified"] == 1 and verified["executed"] == 0 and verified["rejected_reason"] is None
 
     assert unknown["resolved_tool"] == "launch_missiles" and unknown["rejected_reason"] == "TOOL_NOT_REGISTERED"
-    assert unknown["resolved_parameters"] is None
 
 
 # --- Privacy ---

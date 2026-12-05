@@ -3,15 +3,17 @@ Operation-specific verification contracts (docs/07_Computer_Control.md Section 1
 
 Pure comparisons of evidence the (future) worker collects before and after an action. There is
 no universal "did it work?" check: each verifier states what it needs and returns VERIFIED only
-on that evidence. A plain button press has no expected-effect predicate, so GenericPressVerifier
-can never return VERIFIED - at best CHANGED_UNSPECIFIED, which maps to NOT_VERIFIABLE.
+on that evidence. A plain button press has no expected-effect predicate, so it is VERIFIED only by an
+observed change within the target's own window (DECISIONS.md #1); otherwise it is NOT_VERIFIABLE.
 """
 
+import hashlib
+import json
 from typing import Dict, Literal, Optional, Protocol, Tuple
 
 from pydantic import Field
 
-from services.computer_control.models import EvidenceValue, Observation, VerificationStatus, _Strict
+from services.computer_control.models import EvidenceValue, Observation, VerificationStatus, WindowKey, _Strict
 
 
 class VerificationResult(_Strict):
@@ -96,8 +98,30 @@ class ControlStateVerifier:
         return _result(VerificationStatus.INCONCLUSIVE, "STATE_MISMATCH", signal_changed=signal_changed)
 
 
+def window_fingerprint(observation: Observation, window: WindowKey) -> Optional[str]:
+    """Fingerprint of ONE window: its key flags and the targets inside it, matched by stable window identity
+    (window indexes can shift between observations). None when that window is not in the observation."""
+    identity = window.identity()
+    for i, w in enumerate(observation.windows):
+        if w.identity() == identity:
+            data = [[w.is_main, w.is_focused]] + [
+                [t.role, t.subrole, t.label, t.identifier, t.enabled, t.focused, t.selected, t.value_summary]
+                for t in observation.targets if t.window_index == i]
+            return hashlib.sha256(json.dumps(data, default=str).encode()).hexdigest()[:32]
+    return None
+
+
+def target_window_changed(before: Observation, after: Optional[Observation], window: Optional[WindowKey]) -> bool:
+    """DECISIONS.md #1: a press is proven only by a change WITHIN the target's window. A window that was observed
+    before and is gone after (e.g. a dialog closed by its own button) counts as a change in that window."""
+    if window is None or after is None:
+        return False
+    fp_before = window_fingerprint(before, window)
+    return fp_before is not None and window_fingerprint(after, window) != fp_before
+
+
 class GenericPressVerifier:
-    """Plain buttons/links: proven only by an observed AX change (the re-observed UI fingerprint)."""
+    """Plain buttons/links: proven only by a fingerprint change within the target window (target_window_changed)."""
 
     def verify(self, before_fingerprint: str, after_fingerprint: str) -> VerificationResult:
         if before_fingerprint == after_fingerprint:

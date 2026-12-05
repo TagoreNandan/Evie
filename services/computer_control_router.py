@@ -156,40 +156,25 @@ def classify(utterance: str, installed_apps: Sequence[AppRef] = ()) -> Optional[
     return None
 
 
-# Universal action command verbs: routed directly to computer control pipeline.
-_STRONG = re.compile(
-    r"^\s*(click|select|press|tap|open|quit|close|scroll|search|go\s+to|go|type|hit|take|snap|switch\s+to|navigate\s+to|align|center)\b",
-    re.I
-)
+# Router capture policy (conservative, docs/07 Section 37): the router hands a message to computer control only
+# when it is unambiguously a computer-control command. "open ..." stays with open_app / findings phrasing, and
+# "write ..." / "enter ..." are common chat requests ("write a summary"), so only "type ..." reaches set_text.
+_NOT_CAPTURED = re.compile(r"^\s*(open|write|enter)\b", re.I)
+
+
+# Unambiguous command verbs: routed to computer control BEFORE intent parsing (so "type hello" is not a greeting).
+_STRONG = re.compile(r"^\s*(type|scroll|click|tap|press|align|fully\s+justify|switch\s+to|switch\s+back\s+to|"
+                     r"change\s+to|activate|bring|center|left[- ]align|right[- ]align|justify)\b", re.I)
 
 
 def is_computer_control_command(utterance: str) -> bool:
-    if not utterance or not utterance.strip():
+    if not utterance or not utterance.strip() or _NOT_CAPTURED.match(utterance):
         return False
-
-    # 1. Immediate check against universal action verbs on raw utterance
-    if bool(_STRONG.match(utterance.strip())):
-        return True
-
-    # 2. Intent-normalized checks
-    intents = normalize_conversational_intent(utterance)
-    for norm_intent in intents:
-        if match_shortcut(utterance) is not None or match_shortcut(norm_intent) is not None:
-            return True
-        if bool(_STRONG.match(norm_intent)):
-            return True
-        if classify(norm_intent) is not None:
-            return True
-
-    return False
+    return classify(utterance) is not None
 
 
 def is_strong_computer_control_command(utterance: str) -> bool:
-    intents = normalize_conversational_intent(utterance)
-    for norm_intent in intents:
-        if bool(_STRONG.match(norm_intent)):
-            return True
-    return is_computer_control_command(utterance)
+    return is_computer_control_command(utterance) and bool(_STRONG.match(utterance))
 
 
 def reply_for(summary: Dict[str, Any]) -> str:

@@ -120,18 +120,6 @@ def test_4_novel_request_text_field():
     assert "put Hello Evie into the message box"[start:end] == "Hello Evie"
 
 
-# 5. Ambiguous candidates: two identical buttons -> selector must ASK
-def test_5_ambiguous_candidates_asks():
-    btn1 = make_target_dict("AXButton", "Submit", ("press",))
-    btn2 = make_target_dict("AXButton", "Submit", ("press",))
-    obs = make_obs(btn1, btn2)
-
-    outcome = choose("perform special action on Submit", obs)
-    assert isinstance(outcome.decision, AskDecision)
-    assert outcome.decision.reason == "AMBIGUOUS_TARGET"
-    assert outcome.decision.candidates == (0, 1)
-
-
 # 6. Unavailable capability: request requires unsupported action -> CANNOT_PROCEED
 def test_6_unavailable_capability_cannot_proceed():
     btn = make_target_dict("AXButton", "Submit", ("press",))
