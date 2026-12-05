@@ -5,3 +5,4 @@ __pycache__/
 
 worker_crash.log
 *.log
+evie.db
