@@ -96,12 +96,20 @@ which code and tests it changed. Tests are changed only by a ruling here, never 
   app's restrictions), executed by the signed helper, and VERIFIED only on observed evidence; otherwise
   NOT_VERIFIABLE. Media keys move to system-defined events (TRD 14.6) at the same time.
 
-### D8 (pending owner ruling). Worker timeouts: 15 s or 45 s per action
+## 2026-12-05: Week 1 task 4 rulings
 
-- **What:** the baseline set observe and act timeouts to 15 s (`voice_automation_service.start_runtime`, pinned
-  by `test_universal_agent_pipeline.py::test_4_timeout_headroom`). The code's own comment says act must outlast
-  cold-launch verification (up to 10 s) plus settle and re-observation (up to about 8 s), which can exceed 15 s.
-  74faa74 used observe 40 s, act 45 s. The TRD targets 5 s per action for the future helper.
-- **Risk if unchanged:** a cold "open <app>" can succeed but time out at the client ("That took too long"), and the
-  late reply may desynchronise the next command.
-- **Status:** unchanged (15 s) pending a ruling; the test was not edited.
+### 8. Worker action timeout: 30 s for a cold activate_app only, 15 s everywhere else
+
+- **Ruling:** activating an app that is not running (a cold launch) may take up to 30 s. Every other action, and
+  activating an app that is already running, keeps the 15 s worker timeout. Observe stays at 15 s.
+- **Why:** the executor's cold-launch verification alone allows 10 s, and settle plus re-observation can add about
+  8 s, so a successful cold "open <app>" could time out at 15 s and desynchronise the next reply. 74faa74's 45 s
+  for every action was broader than needed.
+- **Code:** `SessionLimits.cold_activate_timeout_s = 30.0`. The session sets the request's existing `timeout_s` to
+  30 s when the op is `activate_app` and the bundle is not in the observation's running apps (10 s otherwise).
+  `ComputerControlWorker.act` waits `max(act_timeout_s, request.timeout_s)`, so 30 s for a cold launch and the
+  15 s default for everything else. The main server's IPC client already waits 60 s, which covers observe (15 s)
+  plus a cold launch (30 s).
+- **Tests:** `test_universal_agent_pipeline.py::test_4_timeout_headroom` (unchanged: 15 s worker and service
+  defaults) and the new `test_4b_cold_activation_gets_30s_everything_else_15s` (session builds 30 s cold / 10 s
+  warm; worker waits 30 s / 15 s). The test fails against either the old session or the old worker.

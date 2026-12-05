@@ -404,7 +404,7 @@ class ComputerControlWorker:
         command = ActCommand(request=request, utterance=utterance, allowed_apps=sorted(allowed_apps))
         try:
             self._handle.send(json.loads(command.model_dump_json()))
-            msg = self._receive(self.act_timeout_s)
+            msg = self._receive(max(self.act_timeout_s, request.timeout_s))   # longer only for a cold launch (D8)
         except (OSError, WorkerExited):
             self._fail("WORKER_EXITED")
             raise RuntimeError("worker exited during an action; outcome unknown") from None

@@ -87,6 +87,48 @@ class TestUniversalAgentPipeline(unittest.TestCase):
             svc.stop_runtime()
         print("  [PASS] 15.0s Timeout Headroom & Soft Failure Recovery Verified!")
 
+    def test_4b_cold_activation_gets_30s_everything_else_15s(self):
+        """DECISIONS.md D8: only activating an app that is NOT running (a cold launch) waits 30 s."""
+        sys.path.insert(0, "tests")
+        from cc_fixtures import FakeClock, TEXTEDIT, CHROME, observation
+        from test_computer_control_worker import FakeHandle, HELLO, _msg, _probe, _act_request, _act_result
+        from services.computer_control import worker as W
+        from services.computer_control.chooser import AppRef
+        from services.computer_control.models import PermissionStatus
+        from services.computer_control.session import ComputerControlSession, SessionLimits
+
+        self.assertEqual(SessionLimits().cold_activate_timeout_s, 30.0)
+        activate = {"status": "ACTION", "op": "activate_app", "args": {"bundle_id": TEXTEDIT.bundle_id}}
+
+        def proposed_timeout(running):
+            s = ComputerControlSession("s", "open TextEdit", frozenset({TEXTEDIT.bundle_id, CHROME.bundle_id}),
+                                       clock=FakeClock(),     # installed apps come from the worker, as in the router
+                                       installed_apps=[AppRef(bundle_id=TEXTEDIT.bundle_id, name="TextEdit")])
+            s.start(PermissionStatus(ax_trusted=True, ax_functional=True))
+            s.observe(observation(obs_id="obs-1", frontmost=CHROME, app=CHROME, running=running))
+            return s.propose(activate, "obs-1").timeout_s
+
+        self.assertEqual(proposed_timeout(running=(CHROME,)), 30.0)              # cold: TextEdit not running
+        self.assertEqual(proposed_timeout(running=(CHROME, TEXTEDIT)), 10.0)     # warm: plain activation
+
+        class RecordingHandle(FakeHandle):
+            def receive(self, timeout_s):
+                self.waits.append(timeout_s)
+                return super().receive(timeout_s)
+
+        def act_wait(timeout_s):
+            req = _act_request().model_copy(update={"timeout_s": timeout_s})
+            h = RecordingHandle([HELLO, _msg(W.ProbeResultMsg(result=_probe())), _msg(W.ActionResultMsg(result=_act_result(req)))])
+            h.waits = []
+            w = ComputerControlWorker(launcher=lambda: h, start_timeout_s=0.1, probe_timeout_s=0.1, stop_timeout_s=0.1,
+                                      act_timeout_s=15.0)
+            w.start()
+            w.act(req, utterance="x", allowed_apps={"com.apple.TextEdit"})
+            return h.waits[-1]
+
+        self.assertEqual(act_wait(30.0), 30.0)     # a cold activation request is waited for 30 s
+        self.assertEqual(act_wait(10.0), 15.0)     # everything else keeps the 15 s worker default
+
 
 if __name__ == "__main__":
     suite = unittest.TestLoader().loadTestsFromTestCase(TestUniversalAgentPipeline)

@@ -81,11 +81,12 @@ class SessionLimits:
     max_consecutive_noops: int = 3
     wall_clock_s: float = 180.0
     per_action_timeout_s: float = 10.0     # value is an open decision (docs/07 Section 21); hook only
+    cold_activate_timeout_s: float = 30.0  # DECISIONS.md D8: activating an app that is not running launches it
     token_budget: int = 0                  # CC-1a makes no model calls
     cost_budget_usd: float = 0.0
 
     def __post_init__(self):
-        if self.per_action_timeout_s <= MIN_ACTION_TIMEOUT_S:
+        if min(self.per_action_timeout_s, self.cold_activate_timeout_s) <= MIN_ACTION_TIMEOUT_S:
             raise ValueError("per-action timeout must exceed the AX messaging timeout plus the settle bound")
         if self.max_actions < 1 or self.max_consecutive_noops < 1 or self.wall_clock_s <= 0:
             raise ValueError("session limits must be positive")
@@ -381,9 +382,12 @@ class ComputerControlSession:
             self._to(SessionState.ASKING, "gate", gate.reason, op=action.op)
             return None
 
+        cold_launch = action.op is Op.ACTIVATE_APP and all(
+            app.bundle_id != action.args.bundle_id for app in obs.running_apps)
         request = ActionRequest(
             session_id=self.session_id, step=self.attempts + 1, op=action.op, target=target, args=action.args,
-            obs_id=obs.obs_id, gate=gate, cancel_epoch=self.cancel_epoch, timeout_s=self.limits.per_action_timeout_s,
+            obs_id=obs.obs_id, gate=gate, cancel_epoch=self.cancel_epoch,
+            timeout_s=self.limits.cold_activate_timeout_s if cold_launch else self.limits.per_action_timeout_s,
         )
         self.pending = request
         self._failure_candidate = key
