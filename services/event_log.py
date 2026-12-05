@@ -6,6 +6,7 @@ planner/resolver, safety gate, executor, verification, and dashboard state.
 """
 
 import datetime
+import re
 import threading
 import uuid
 from collections import deque
@@ -17,25 +18,16 @@ import redaction
 
 _current_request_id: ContextVar[Optional[str]] = ContextVar("current_request_id", default=None)
 _current_session_id: ContextVar[Optional[str]] = ContextVar("current_session_id", default=None)
-_current_raw_command: ContextVar[Optional[str]] = ContextVar("current_raw_command", default=None)
+
+_REASON_CODE = re.compile(r"[A-Z][A-Z0-9_]+(?::[A-Z][A-Z0-9_]+)*(?=$|[\s:])")
 
 
-def set_active_raw_command(cmd: str) -> None:
-    try:
-        if cmd and isinstance(cmd, str):
-            _current_raw_command.set(cmd.strip())
-    except Exception:
-        pass
+def reason_code(reason: Optional[str]) -> str:
+    """The leading machine code of a reason (e.g. "OBSERVATION_FAILURE" from "OBSERVATION_FAILURE: <detail>").
+    Free text after the code can carry transcripts or screen text, so it is never logged."""
+    match = _REASON_CODE.match(reason or "")
+    return match.group(0) if match else "UNSPECIFIED"
 
-
-def get_active_raw_command() -> str:
-    try:
-        val = _current_raw_command.get()
-        if val:
-            return val
-    except Exception:
-        pass
-    return ""
 
 # 26 Required Diagnostic Event Types
 ALL_EVENT_TYPES = (

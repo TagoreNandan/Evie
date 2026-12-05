@@ -668,8 +668,6 @@ def voice_command_endpoint(req: VoiceCommandRequest):
         native_ui.update_transcript(req.transcript)
     except Exception:
         pass
-    from services.event_log import set_active_raw_command
-    set_active_raw_command(req.transcript)
     print("1 COMMAND_RECEIVED")
     from services import speaker_verification, tool_router, voice_pipeline
     active_tone = tone.get_tone_preference(DB_PATH)
@@ -776,8 +774,6 @@ def voice_automation_endpoint(req: VoiceAutomationRequest):
     except Exception:
         pass
 
-    from services.event_log import set_active_raw_command
-    set_active_raw_command(transcript)
     print("1 COMMAND_RECEIVED")
 
     session_ended = {"status": "SESSION_ENDED", "reply": "Voice automation stopped. Please start it again."}

@@ -211,17 +211,6 @@ class _PopenHandle:
         self.pid = self.proc.pid
         self._buf = b""
 
-    def _get_recent_crash_log(self, max_chars: int = 2000) -> str:
-        try:
-            self._log_file.flush()
-            if os.path.exists(self.crash_log_path):
-                with open(self.crash_log_path, "r", encoding="utf-8") as f:
-                    content = f.read()
-                    return content[-max_chars:] if len(content) > max_chars else content
-        except Exception:
-            pass
-        return ""
-
     def send(self, message: Dict[str, Any]) -> None:
         try:
             payload = (json.dumps(message) + "\n").encode()
@@ -229,11 +218,10 @@ class _PopenHandle:
             self.proc.stdin.flush()
         except (BrokenPipeError, OSError) as e:
             code = self.proc.poll()
-            crash_text = self._get_recent_crash_log()
-            log_msg = f"[WORKER CRASH] Subprocess (PID {self.pid}) terminated with exit code {code}.\nRecent crash log:\n{crash_text}"
+            log_msg = f"[WORKER CRASH] Subprocess (PID {self.pid}) terminated with exit code {code} ({type(e).__name__})."
             print(log_msg, file=sys.stderr, flush=True)
             logger.error(log_msg)
-            raise WorkerExited(f"BrokenPipeError writing to worker (exit code {code}): {crash_text}") from e
+            raise WorkerExited(f"BrokenPipeError writing to worker (exit code {code})") from e
 
     def receive(self, timeout_s: float) -> Optional[Dict[str, Any]]:
         deadline = time.monotonic() + timeout_s
@@ -248,11 +236,10 @@ class _PopenHandle:
             chunk = os.read(fd, 65536)
             if not chunk:
                 code = self.proc.poll()
-                crash_text = self._get_recent_crash_log()
-                log_msg = f"[WORKER EXITED] Subprocess (PID {self.pid}) closed output with exit code {code}.\nRecent crash log:\n{crash_text}"
+                log_msg = f"[WORKER EXITED] Subprocess (PID {self.pid}) closed output with exit code {code}."
                 print(log_msg, file=sys.stderr, flush=True)
                 logger.error(log_msg)
-                raise WorkerExited(f"worker closed its output (exit code {code}): {crash_text}")
+                raise WorkerExited(f"worker closed its output (exit code {code})")
             self._buf += chunk
             if len(self._buf) > MAX_LINE_BYTES:
                 raise ValueError("worker message too large")

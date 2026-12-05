@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, FrozenSet, List, Literal, Optional, Sequ
 
 from pydantic import Field, model_validator
 
-from services.event_log import emit_event
+from services.event_log import emit_event, reason_code
 from services.computer_control.actions import enabled_ops, get_definition, is_enabled
 from services.computer_control.audit import record_for_decision, record_for_result
 from services.computer_control.context import GoalContext, GoalContextManager
@@ -198,7 +198,7 @@ class GoalExecutionOrchestrator:
 
         self._record_audit_event("GOAL_STARTED", {"goal_id": request.goal_id, "source": request.source})
         session_id = getattr(request, "session_id", "default_session") or "default_session"
-        emit_event("GOAL_STARTED", f"Goal started: '{request.goal_text}'", request_id=request.goal_id, session_id=session_id, metadata={"goal_id": request.goal_id, "source": request.source})
+        emit_event("GOAL_STARTED", "Goal started", request_id=request.goal_id, session_id=session_id, metadata={"goal_id": request.goal_id, "source": request.source})
         self._context_manager.set_user_goal_start(request.goal_id, request.goal_text, session_id=session_id)
         try:
             return self._run_loop(request.goal_text)
@@ -312,7 +312,7 @@ class GoalExecutionOrchestrator:
             try:
                 obs, handles = self._get_observation(self._backend)
             except Exception as e:
-                emit_event("EXCEPTION", f"AX observation exception: {str(e)}", status="ERROR")
+                emit_event("EXCEPTION", f"AX observation exception: {type(e).__name__}", status="ERROR")
                 self._state = GoalExecutionState.FAILED
                 return self._make_result(
                     GoalExecutionState.FAILED,
@@ -541,9 +541,9 @@ class GoalExecutionOrchestrator:
                 role = resolved_target.target.role if resolved_target.target else "target"
                 emit_event(
                     "RESOLUTION_RESULT",
-                    f"Target resolved: {lbl} (capability: {action.op.value})",
+                    f"Target resolved: {role} (capability: {action.op.value})",
                     status="SUCCESS",
-                    metadata={"target": lbl, "role": role, "capability": action.op.value}
+                    metadata={"role": role, "capability": action.op.value}
                 )
 
             self._record_audit_event("ACTION_VALIDATED", {"op": action.op.value, "step": self._turn_count})
@@ -637,7 +637,7 @@ class GoalExecutionOrchestrator:
                     recheck_frontmost=_recheck_fm
                 )
             except Exception as e:
-                emit_event("EXCEPTION", f"Worker execution exception: {str(e)}", status="ERROR")
+                emit_event("EXCEPTION", f"Worker execution exception: {type(e).__name__}", status="ERROR")
                 self._state = GoalExecutionState.FAILED
                 return self._make_result(
                     GoalExecutionState.FAILED,
@@ -721,18 +721,18 @@ class GoalExecutionOrchestrator:
 
         if status == GoalExecutionState.COMPLETED:
             self._record_audit_event("GOAL_COMPLETED", {"goal_id": goal_id})
-            emit_event("COMMAND_COMPLETED", f"Command completed: {reason}", status="SUCCESS", request_id=goal_id, session_id=session_id)
+            emit_event("COMMAND_COMPLETED", f"Command completed: {reason_code(reason)}", status="SUCCESS", request_id=goal_id, session_id=session_id)
         elif status == GoalExecutionState.BLOCKED:
             self._record_audit_event("GOAL_BLOCKED", {"goal_id": goal_id, "reason": reason[:100]})
-            emit_event("COMMAND_BLOCKED", f"Command blocked: {reason}", status="BLOCKED", request_id=goal_id, session_id=session_id)
+            emit_event("COMMAND_BLOCKED", f"Command blocked: {reason_code(reason)}", status="BLOCKED", request_id=goal_id, session_id=session_id)
         elif status == GoalExecutionState.WAITING_FOR_USER:
-            emit_event("COMMAND_NEEDS_CLARIFICATION", f"Clarification requested: {reason}", status="WAITING_FOR_USER", request_id=goal_id, session_id=session_id)
+            emit_event("COMMAND_NEEDS_CLARIFICATION", f"Clarification requested: {reason_code(reason)}", status="WAITING_FOR_USER", request_id=goal_id, session_id=session_id)
         elif status == GoalExecutionState.BUDGET_EXCEEDED:
             self._record_audit_event("GOAL_FAILED", {"goal_id": goal_id, "reason": reason[:100]})
-            emit_event("TIMEOUT", f"Execution timeout/budget exceeded: {reason}", status="TIMEOUT", request_id=goal_id, session_id=session_id)
+            emit_event("TIMEOUT", f"Execution timeout/budget exceeded: {reason_code(reason)}", status="TIMEOUT", request_id=goal_id, session_id=session_id)
         elif status in (GoalExecutionState.FAILED, GoalExecutionState.CANNOT_PROCEED, GoalExecutionState.CANCELLED):
             self._record_audit_event("GOAL_FAILED", {"goal_id": goal_id, "reason": reason[:100]})
-            emit_event("COMMAND_FAILED", f"Command failed: {reason}", status="FAILED", request_id=goal_id, session_id=session_id)
+            emit_event("COMMAND_FAILED", f"Command failed: {reason_code(reason)}", status="FAILED", request_id=goal_id, session_id=session_id)
 
         return GoalExecutionResult(
             goal_id=goal_id,

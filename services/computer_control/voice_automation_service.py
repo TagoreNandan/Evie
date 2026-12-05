@@ -27,7 +27,7 @@ from services import computer_control_router
 from services.computer_control_log import SqliteStepLog
 from services.computer_control_router import ComputerControlRuntime, set_runtime
 from services.computer_control.worker import ComputerControlWorker
-from services.event_log import emit_event, get_event_log
+from services.event_log import emit_event, get_event_log, reason_code
 
 logger = logging.getLogger(__name__)
 
@@ -190,11 +190,9 @@ class VoiceAutomationService:
             except Exception:
                 pass
 
-            from services.event_log import set_active_raw_command
-            set_active_raw_command(transcript)
             print("1 COMMAND_RECEIVED")
             get_event_log().set_request_context(request_id, session_id)
-            emit_event("COMMAND_RECEIVED", f"Voice IPC command received: {transcript}", request_id=request_id, session_id=session_id)
+            emit_event("COMMAND_RECEIVED", "Voice IPC command received", request_id=request_id, session_id=session_id)
 
             # Identity check bypassed for development / voice model missing environment
             ok, reasons = True, []
@@ -209,8 +207,8 @@ class VoiceAutomationService:
 
             status = summary.get("status")
             final_state = summary.get("final_state")
-            logger.info("VoiceAutomationService outcome for %r: status=%s, final_state=%s, stop_reason=%s",
-                        transcript, status, final_state, summary.get("stop_reason"))
+            logger.info("VoiceAutomationService outcome: status=%s, final_state=%s, stop_reason=%s",
+                        status, final_state, reason_code(summary.get("stop_reason")))
 
             stop_reason_str = str(summary.get("stop_reason") or "")
             ask_code = summary.get("ask_reason")
@@ -224,7 +222,7 @@ class VoiceAutomationService:
             if final_state in ("ASKING", "CLARIFICATION_NEEDED") or is_unresolved:
                 ask_reason = computer_control_router.question_for(ask_code or summary.get("ask_reason"))
                 outcome_status = "CLARIFICATION_NEEDED" if (final_state == "CLARIFICATION_NEEDED" or is_unresolved) else "ASKING"
-                emit_event("CLARIFICATION_NEEDED", f"Clarification requested: {ask_reason}", request_id=request_id, session_id=session_id)
+                emit_event("CLARIFICATION_NEEDED", f"Clarification requested: {reason_code(ask_code or summary.get('ask_reason'))}", request_id=request_id, session_id=session_id)
                 try:
                     import native_ui
                     native_ui.update_transcript(ask_reason)

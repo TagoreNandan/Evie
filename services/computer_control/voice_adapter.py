@@ -16,7 +16,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from pydantic import Field, model_validator
 
-from services.event_log import emit_event, get_event_log, set_active_raw_command
+from services.event_log import emit_event, get_event_log
 from services.computer_control.models import _Strict, normalize_voice_transcript
 from services.computer_control.planner import AskDecision
 from services.computer_control.goal_orchestrator import (
@@ -64,7 +64,6 @@ class VoiceGoalAdapter:
         """
         Validates untrusted voice text and submits it to GoalExecutionOrchestrator.
         """
-        set_active_raw_command(voice_text)
         print("1 COMMAND_RECEIVED")
         if not voice_text or not isinstance(voice_text, str) or not voice_text.strip():
             return VoiceGoalResult(
@@ -87,9 +86,9 @@ class VoiceGoalAdapter:
         get_event_log().set_request_context(gid, session_id)
 
         raw_transcript, norm_transcript = normalize_voice_transcript(text_clean)
-        emit_event("COMMAND_RECEIVED", f"Voice command received: {text_clean}", request_id=gid, session_id=session_id)
-        emit_event("TRANSCRIPT_RAW", f"Raw transcript: {raw_transcript}", request_id=gid, session_id=session_id)
-        emit_event("TRANSCRIPT_NORMALIZED", f"Normalized transcript: {norm_transcript}", request_id=gid, session_id=session_id)
+        emit_event("COMMAND_RECEIVED", "Voice command received", request_id=gid, session_id=session_id)
+        emit_event("TRANSCRIPT_RAW", "Raw transcript captured", request_id=gid, session_id=session_id)
+        emit_event("TRANSCRIPT_NORMALIZED", "Transcript normalized", request_id=gid, session_id=session_id)
 
         req_meta = dict(metadata) if metadata else {}
         req_meta["raw_transcript"] = raw_transcript

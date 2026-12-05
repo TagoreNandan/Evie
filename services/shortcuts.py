@@ -370,9 +370,9 @@ def try_handle_shortcut(utterance: str, started: float = 0.0) -> Optional[Dict[s
         from services.event_log import emit_event
         emit_event(
             "SHORTCUT_EXECUTED",
-            f"Executed synthetic shortcut '{spec.name}' for utterance '{utterance}'",
+            f"Executed synthetic shortcut '{spec.name}'",
             status="SUCCESS" if success else "DISPATCHED",
-            metadata={"shortcut": spec.name, "utterance": utterance, "success": success}
+            metadata={"shortcut": spec.name, "success": success}
         )
 
         elapsed = round(time.monotonic() - started, 3) if started > 0 else 0.01
@@ -422,9 +422,9 @@ def try_handle_shortcut(utterance: str, started: float = 0.0) -> Optional[Dict[s
             from services.event_log import emit_event
             emit_event(
                 "SHORTCUT_EXECUTED",
-                f"Executed Chrome Tab Search for '{tab_name}'",
+                "Executed Chrome Tab Search",
                 status="SUCCESS" if success else "DISPATCHED",
-                metadata={"shortcut": "chrome_tab_search", "tab_name": tab_name, "utterance": utterance, "success": success}
+                metadata={"shortcut": "chrome_tab_search", "success": success}
             )
 
             elapsed = round(time.monotonic() - started, 3) if started > 0 else 0.01
@@ -455,9 +455,9 @@ def try_handle_shortcut(utterance: str, started: float = 0.0) -> Optional[Dict[s
         from services.event_log import emit_event
         emit_event(
             "SHORTCUT_EXECUTED",
-            f"Executed continuous scroll shortcut '{spec.name}' for utterance '{utterance}'",
+            f"Executed continuous scroll shortcut '{spec.name}'",
             status="SUCCESS" if success else "DISPATCHED",
-            metadata={"shortcut": spec.name, "utterance": utterance, "success": success}
+            metadata={"shortcut": spec.name, "success": success}
         )
         elapsed = round(time.monotonic() - started, 3) if started > 0 else 0.01
         return {
@@ -488,15 +488,15 @@ def try_handle_shortcut(utterance: str, started: float = 0.0) -> Optional[Dict[s
                 subprocess.run(["open", search_url], check=True)
                 success = True
             except Exception as e:
-                logger.warning("Failed to open search URL %s: %s", search_url, e)
+                logger.warning("Failed to open search URL: %s", type(e).__name__)
                 success = False
 
             from services.event_log import emit_event
             emit_event(
                 "SHORTCUT_EXECUTED",
-                f"Executed web search for query '{query}' via URL launch",
+                "Executed web search via URL launch",
                 status="SUCCESS" if success else "FAILED",
-                metadata={"shortcut": "web_search", "query": query, "url": search_url, "utterance": utterance}
+                metadata={"shortcut": "web_search"}
             )
 
             elapsed = round(time.monotonic() - started, 3) if started > 0 else 0.01
@@ -539,15 +539,15 @@ def try_handle_shortcut(utterance: str, started: float = 0.0) -> Optional[Dict[s
                 subprocess.run(["open", url], check=True)
                 success = True
             except Exception as e:
-                logger.warning("Failed to open navigation URL %s: %s", url, e)
+                logger.warning("Failed to open navigation URL: %s", type(e).__name__)
                 success = False
 
             from services.event_log import emit_event
             emit_event(
                 "SHORTCUT_EXECUTED",
-                f"Executed direct navigation to '{url}'",
+                "Executed direct navigation",
                 status="SUCCESS" if success else "FAILED",
-                metadata={"shortcut": "direct_navigation", "url": url, "utterance": utterance}
+                metadata={"shortcut": "direct_navigation"}
             )
 
             elapsed = round(time.monotonic() - started, 3) if started > 0 else 0.01

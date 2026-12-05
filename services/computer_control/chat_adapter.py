@@ -85,8 +85,8 @@ class ChatGoalAdapter:
 
         gid = goal_id if (goal_id and goal_id.strip()) else f"chat-{uuid.uuid4().hex[:8]}"
         get_event_log().set_request_context(gid, session_id)
-        emit_event("COMMAND_RECEIVED", f"Chat command received: {text_clean}", request_id=gid, session_id=session_id)
-        emit_event("TRANSCRIPT_NORMALIZED", f"Normalized command: {text_clean}", request_id=gid, session_id=session_id)
+        emit_event("COMMAND_RECEIVED", "Chat command received", request_id=gid, session_id=session_id)
+        emit_event("TRANSCRIPT_NORMALIZED", "Command normalized", request_id=gid, session_id=session_id)
 
         # Construct normalized GoalRequest with source="chat"
         goal_req = GoalRequest(
