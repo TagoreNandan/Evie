@@ -318,7 +318,8 @@ def walk(backend: AXBackend, windows: Sequence[_Window], limits: ObserverLimits,
                 continue
             secure = role in SECURE_ROLES or subrole in SECURE_ROLES
             label = _text(reader.read(element, "AXTitle", supported, role), limits.label_chars) or \
-                _text(reader.read(element, "AXDescription", supported, role), limits.label_chars)
+                _text(reader.read(element, "AXDescription", supported, role), limits.label_chars) or \
+                _text(reader.read(element, "AXHelp", supported, role), limits.label_chars)   # TRD 14.3, DECISIONS #13
             if depth == 0 or role == "AXWindow":
                 label = None
             identifier = _text(reader.read(element, "AXIdentifier", supported, role), 200)
@@ -452,7 +453,8 @@ def read_identity(backend: AXBackend, element: Any, limits: ObserverLimits = DEF
     role = _text(reader.read(element, "AXRole", supported, None), 64)
     subrole = _text(reader.read(element, "AXSubrole", supported, role), 64)
     label = _text(reader.read(element, "AXTitle", supported, role), limits.label_chars) or \
-        _text(reader.read(element, "AXDescription", supported, role), limits.label_chars)
+        _text(reader.read(element, "AXDescription", supported, role), limits.label_chars) or \
+        _text(reader.read(element, "AXHelp", supported, role), limits.label_chars)          # TRD 14.3, DECISIONS #13
     identifier = _text(reader.read(element, "AXIdentifier", supported, role), 200)
     if not label and identifier and role not in ("AXApplication", "AXWindow"):
         label = identifier_words(identifier)

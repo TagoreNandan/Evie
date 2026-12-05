@@ -95,6 +95,10 @@ which code and tests it changed. Tests are changed only by a ruling here, never 
 - **Plan:** week 2 helper consolidation. Shortcuts become ordinary actions: classified, gated (with the target
   app's restrictions), executed by the signed helper, and VERIFIED only on observed evidence; otherwise
   NOT_VERIFIABLE. Media keys move to system-defined events (TRD 14.6) at the same time.
+- **Progress (2026-12-05, ruling 10):** the 33 single-key entries (enter/return/next line, tab, space, escape,
+  delete/backspace) left the shortcut table and now go through the audited key grammar. Still bypassing: new,
+  next, previous and close tab; copy, cut, paste, select all, undo; fullscreen; screenshot; scroll up/down
+  (including continuous); play/pause, fast forward, rewind.
 
 ## 2026-12-05: Week 1 task 4 rulings
 
@@ -113,3 +117,71 @@ which code and tests it changed. Tests are changed only by a ruling here, never 
 - **Tests:** `test_universal_agent_pipeline.py::test_4_timeout_headroom` (unchanged: 15 s worker and service
   defaults) and the new `test_4b_cold_activation_gets_30s_everything_else_15s` (session builds 30 s cold / 10 s
   warm; worker waits 30 s / 15 s). The test fails against either the old session or the old worker.
+
+## 2026-12-05: Live-run fixes (rows 907-939, TextEdit and Photo Booth AX dumps)
+
+### 9. No conversational rewrites into other verbs
+
+- **Ruling:** `normalize_conversational_intent` no longer rewrites "press/select/tap X" into "click X", "take/snap
+  a picture" into "click camera", or "close X" into "quit X". Quit aliases (exit, kill, quick) still map to quit.
+- **Why:** the rewrites caused rows 913, 918-920 and 924-926: "press space" became a search for a control named
+  "space", "take a picture" a click on a guessed "camera" label (a phrase-specific branch, hard rule 1), and
+  "close the window" a quit of an app called "window" (UNKNOWN_APP, rows 916 and 937). The fast path's own grammar
+  already handles click, select-all and close.
+- **Tests:** `test_live_run_fixes.py` section 9.
+
+### 10. Keys go through an audited press_key grammar, never the shortcut bypass
+
+- **Ruling:** "press/hit <key>", a bare key name, or a new-line phrase ("new line", "go to the next line") is a key.
+  The two live-validated keys (RIGHT_ARROW, LEFT_ARROW) become `press_key` on the focused text field; every other
+  key (space, return/enter, tab, escape, delete/backspace, up/down) is refused with `KEY_NOT_VALIDATED` until it is
+  live-validated and added to `PressKeyName` and the pinned keycode map. The matching 33 shortcut-table entries were
+  removed, so these keys no longer post unaudited events.
+- **Kept:** "click enter" stays a click (a button may be labelled Enter); bare "delete" stays the refused
+  destructive verb.
+- **Effect:** "press enter", "press space" and "new line" now fail honestly (audited, nothing posted) where they
+  previously either missed (rows 913, 918-920) or bypassed the gate.
+- **Tests:** `test_live_run_fixes.py` section 10.
+
+### 11. "Close the window/document" closes the window; unknown apps get suggestions
+
+- **Ruling:** "close (the/this/that/current) window|document|doc" becomes `close_window`. "close (the) tab" is
+  refused with `TAB_CLOSE_NOT_ENABLED` (closing the whole window instead would be wrong; tab shortcuts are still
+  G1). An `UNKNOWN_APP` question offers up to two close running/installed app names ("Did you mean TextEdit?").
+- **Tests:** `test_live_run_fixes.py` section 11.
+
+### 12. A focused sheet is the actionable window
+
+- **Evidence:** the TextEdit dump showed the save prompt as its own root window (`AXSheet`, focused, not main) with
+  enabled `AXButton`s; the main-window rule made them unclickable (rows 918-920).
+- **Ruling:** while a focused `AXSheet` is observed, its controls are the ONLY click candidates (it is modal over
+  the main window). The gate accepts a focused sheet in place of the main window, and the executor's live check
+  accepts the target window only if it is the live main window, or was observed as an `AXSheet` and is the live
+  focused window (`AXFocusedWindow`); a backend without that reader fails closed. The destructive-label rule is
+  unchanged, so a destructive sheet button (for example "Delete") stays HIGH and blocked until confirmation (F7)
+  exists.
+- **Deferred:** making `quit_app` HIGH when the app has unsaved changes. Neither dump exposes an edited-state
+  signal, so there is nothing reliable to gate on yet; quit stays LOW and an unsaved document still ends in the
+  sheet with an honest INCONCLUSIVE (row 917).
+- **Tests:** `test_live_run_fixes.py` section 12 (fast path, gate, live executor, fail-closed).
+
+### 13. AXHelp is the last label fallback
+
+- **Ruling:** a control's label is AXTitle, else AXDescription, else AXHelp (TRD 14.3), in both observation and
+  live revalidation. Help never overrides a title or description.
+- **Evidence:** the Photo Booth dump shows the likely shutter already has a 10-character label, so this was not the
+  cause of rows 924-926 (ruling 9 was); it closes the TRD gap for icon-only controls.
+- **Tests:** `test_live_run_fixes.py` section 13.
+
+### 14. Audit rows name the refused app and count candidates
+
+- **Ruling:** a not-dispatched `activate_app` or `quit_app` row records the app named in the request (rows 929 and
+  931 recorded Finder, the observed app). Every orchestrator audit row now carries `candidate_count` (null on every
+  live row before) from the observation the decision was made on.
+- **Tests:** `test_live_run_fixes.py` section 14.
+
+### 15. The router's 40-candidate pre-filter is removed
+
+- **Ruling:** the router no longer trims its pre-observation to the first 40 candidates. The chooser always used a
+  fresh observation (cap 150), so the filter only distorted the logged count and mutated a frozen model.
+- **Tests:** `test_live_run_fixes.py` section 15.

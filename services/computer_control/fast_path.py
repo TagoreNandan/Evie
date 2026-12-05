@@ -26,9 +26,10 @@ Grammar (case-insensitive; evaluated in this order):
   otherwise  NO_MATCH (the boundary turns this into ASK when no provider is configured)
 """
 
+import difflib
 import logging
 import re
-from typing import Any, Dict, Literal, Optional, Sequence, Tuple
+from typing import Any, Dict, Literal, Optional, Sequence, Tuple, get_args
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +43,7 @@ from services.computer_control.models import (
     Observation,
     ObservedTarget,
     Op,
+    PressKeyName,
     ResolutionMethod,
     Sensitivity,
     SettleInfo,
@@ -215,7 +217,16 @@ _ACTIVATE = (
     re.compile(r"^\s*bring\s+(?P<name>.*?)\s+(?:forward|to\s+the\s+front|to\s+front)" + _END, re.I),
 )
 _QUIT_ALL = re.compile(r"^\s*(?:quit|close|exit|terminate)\s+(?:all|everything|all\s+apps|all\s+applications|all\s+windows)" + _END, re.I)
-_CLOSE_WINDOW_PATTERN = re.compile(r"^\s*close\s+(?:this\s+window|that\s+window|current\s+window|the\s+window|window)" + _END, re.I)
+_CLOSE_WINDOW_PATTERN = re.compile(r"^\s*close\s+(?:(?:this|that|the|current)\s+)?(?:window|document|doc)" + _END, re.I)
+# Keys (DECISIONS.md #10): "press"/"hit" + key name, a bare key name, or a new-line phrase. Bare "delete" stays a
+# refused destructive verb, and "click <name>" stays a click so a button labelled "Enter" can still be pressed.
+_KEY = re.compile(r"^\s*(?:(?:press|hit)\s+(?:the\s+)?(?P<verb_key>space\s*bar|space|enter|return|tab|escape|esc|delete|back\s*space|(?:left|right|up|down)(?:\s+arrow)?)|(?P<bare_key>space\s*bar|space|enter|return|tab|escape|esc|back\s*space|(?:left|right|up|down)\s+arrow))(?:\s+key)?" + _END, re.I)
+_NEW_LINE = re.compile(r"^\s*(?:(?:go|move)\s+to\s+(?:the\s+)?next\s+line|next\s+line|new\s+line|line\s+break)" + _END, re.I)
+_KEY_NAMES = {"space": "SPACE", "spacebar": "SPACE", "enter": "RETURN", "return": "RETURN", "tab": "TAB",
+              "escape": "ESCAPE", "esc": "ESCAPE", "delete": "DELETE", "backspace": "DELETE",
+              "left": "LEFT_ARROW", "right": "RIGHT_ARROW", "up": "UP_ARROW", "down": "DOWN_ARROW"}
+VALIDATED_KEYS = frozenset(get_args(PressKeyName))      # widened only as each key is live-validated
+_CLOSE_TAB_PATTERN = re.compile(r"^\s*close\s+(?:(?:this|that|the|current)\s+)?tab" + _END, re.I)
 _QUIT_THIS_APP = re.compile(r"^\s*(?:quit|close)\s+(?:this\s+app|current\s+app|the\s+current\s+application|current\s+application|this\s+application)" + _END, re.I)
 _QUIT_APP_PATTERN = re.compile(r"^\s*(?:quit|exit|terminate)\s+(?P<name>.*?)" + _END, re.I)
 _CLOSE_APP_PATTERN = re.compile(r"^\s*close\s+(?P<name>.*?)" + _END, re.I)
@@ -264,9 +275,12 @@ def _action(rule: str, ci: ChooserInput, op: Op, target: Optional[int] = None,
 
 def in_actionable_window(ci: ChooserInput, t) -> bool:
     """The gate runs target operations only in the app's main window (wrong-document guard), so a control in
-    another window is never a candidate. When the observation reports no main window, nothing is filtered."""
-    main = {w.index for w in ci.windows if w.is_main}
-    return not main or t.window_index in main
+    another window is never a candidate. A focused sheet (e.g. a save prompt) is modal over the main window, so
+    while one is shown it is the ONLY actionable window (DECISIONS.md #12). When the observation reports no main
+    window and no sheet, nothing is filtered."""
+    sheets = {w.index for w in ci.windows if w.role == "AXSheet" and w.is_focused}
+    actionable = sheets or {w.index for w in ci.windows if w.is_main}
+    return not actionable or t.window_index in actionable
 
 
 def _targets_for(ci: ChooserInput, op: Op):
@@ -337,6 +351,15 @@ def _matches_app(req_norm: str, req_slug: str, app: AppRef) -> bool:
     return False
 
 
+def unknown_app_question(raw_name: str, running: Sequence[AppRef], installed: Sequence[AppRef] = ()) -> str:
+    """DECISIONS.md #11: an unknown app name gets up to two close installed/running app names to choose from."""
+    names = {a.name.casefold(): a.name for a in [*running, *installed] if a.name}
+    close = difflib.get_close_matches((_app_name(raw_name) or raw_name).casefold(), list(names), n=2, cutoff=0.6)
+    if close:
+        return f"I don't know an app called '{raw_name}'. Did you mean {' or '.join(names[c] for c in close)}?"[:200]
+    return f"Which app do you mean by '{raw_name}'?"[:200]
+
+
 def resolve_app(name: str, running: Sequence[AppRef], installed: Sequence[AppRef] = ()):
     """Dynamic resolution: exact or normalized name / slug / token match; unique; running or installed."""
     if not name:
@@ -376,6 +399,16 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = (),
         return FastPathResult(kind="STOP", rule="stop")
     if bare in DONE_PHRASES:
         return _decision("done", {"status": "DONE"})
+
+    m = _KEY.match(utterance)
+    if m or _NEW_LINE.match(utterance):
+        spoken_key = re.sub(r"\s+", "", (m.group("verb_key") or m.group("bare_key")).lower()) if m else "return"
+        key = _KEY_NAMES[re.sub(r"arrow$", "", spoken_key)]
+        if key not in VALIDATED_KEYS:
+            return _blocked("key", "KEY_NOT_VALIDATED")
+        focused = [t for t in _targets_for(ci, Op.PRESS_KEY) if t.focused is True]     # keys go where the focus is
+        return _unique_target("key", ci, Op.PRESS_KEY, focused, "NO_TEXT_TARGET",
+                              "Which text field should get the key?", {"key": key})
 
     m = _TEXT.match(utterance)
     if m:
@@ -475,7 +508,7 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = (),
             if value == "UNKNOWN_APP":
                 if utterance.lower().startswith("go to"):
                     return FastPathResult(kind="NO_MATCH")
-                return _ask("activate", "UNKNOWN_APP", f"Which app do you mean by '{m.group('name')}'?")
+                return _ask("activate", "UNKNOWN_APP", unknown_app_question(m.group("name"), ci.running_apps, installed_apps))
             return FastPathResult(kind="NO_MATCH")
 
     if _QUIT_ALL.match(utterance):
@@ -491,6 +524,8 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = (),
 
     if _CLOSE_WINDOW_PATTERN.match(utterance):
         return _action("close_window", ci, Op.CLOSE_WINDOW)
+    if _CLOSE_TAB_PATTERN.match(utterance):                # closing a tab is not a validated mechanism (DECISIONS #11)
+        return _blocked("close_tab", "TAB_CLOSE_NOT_ENABLED")
 
     m = _QUIT_APP_PATTERN.match(utterance)
     if m:
@@ -503,6 +538,8 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = (),
             return _action("quit", ci, Op.QUIT_APP, args={"bundle_id": value})
         if status == "BLOCKED":
             return _blocked("quit", value)
+        if value == "UNKNOWN_APP":
+            return _ask("quit", value, unknown_app_question(raw_name, ci.running_apps, installed_apps))
         return _ask("quit", value, f"Which app do you mean by '{raw_name}'?")
 
     m = _CLOSE_APP_PATTERN.match(utterance)
@@ -518,6 +555,8 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = (),
             return _action("quit", ci, Op.QUIT_APP, args={"bundle_id": value})
         if status == "AMBIGUOUS_APP":
             return _ask("close", "AMBIGUOUS_CLOSE_TARGET", f"More than one running app matches '{raw_name}'. Do you want to close a specific window or quit the application?")
+        if value == "UNKNOWN_APP":
+            return _ask("close", value, unknown_app_question(raw_name, ci.running_apps, installed_apps))
         return _ask("close", value, f"Which application or window should I close for '{raw_name}'?")
 
     first = bare.split(" ", 1)[0] if bare else ""

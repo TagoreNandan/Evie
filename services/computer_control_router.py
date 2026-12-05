@@ -64,20 +64,9 @@ def normalize_conversational_intent(utterance: str) -> List[str]:
         # Fix merged clicks: "clickbank" -> "click bank", "clickyoutube" -> "click youtube"
         norm = re.sub(r"\bclick([a-zA-Z]+)\b", r"click \1", norm, flags=re.I)
 
-        # Camera translation intent: "take a picture", "snap a photo", "take photo" -> "click camera"
-        if re.search(r"\b(?:take|snap|click|press)\s+(?:a\s+)?(?:picture|photo|camera)\b|\b(?:take|snap)\s+(?:picture|photo)\b", norm, re.I):
-            normalized_intents.append("click camera")
-            continue
-
-
-
-        # Universal Click Grammar fallback: "click youtube", "select applications", "press enter", "tap save"
-        m_click = re.match(r"^\s*(?:click|select|press|tap)\s+(?:on\s+)?(?P<target>.+)$", norm, re.I)
-        if m_click and m_click.group("target"):
-            target_name = m_click.group("target").strip()
-            if target_name and target_name.lower() not in ("on", "the", "a", "an"):
-                normalized_intents.append(f"click {target_name}")
-                continue
+        # DECISIONS.md #9: no phrase rewrites into other verbs. "press space" stays a key press, "select all" stays
+        # select-all, and "take a picture" is not turned into a click on a guessed label; the fast path's own
+        # grammar decides what each verb means.
 
         # Direct Navigation intent: "go to youtube", "go to my hmt", "visit wikipedia"
         m_nav = re.search(r"\b(?:go\s+to|navigate\s+to|visit)\s+(?P<site>.*?)$", norm, re.I)
@@ -87,8 +76,9 @@ def normalize_conversational_intent(utterance: str) -> List[str]:
                 normalized_intents.append(f"go to {site}")
                 continue
 
-        # Quit/close/exit/kill/quick alias intent: "quick photos", "exit safari", "close chrome", "kill calculator"
-        m_quit = re.search(r"\b(?:quick|exit|close|kill|quit)\s+(?:the\s+)?(?P<app>.*?)(?:\s+app|\s+application)?$", norm, re.I)
+        # Quit alias intent: "quick photos", "exit safari", "kill calculator". "close ..." is NOT a quit: it may name
+        # a window, document or tab, so the fast path's close grammar decides (DECISIONS.md #9).
+        m_quit = re.search(r"\b(?:quick|exit|kill|quit)\s+(?:the\s+)?(?P<app>.*?)(?:\s+app|\s+application)?$", norm, re.I)
         if m_quit and m_quit.group("app"):
             app_name = m_quit.group("app").strip()
             if app_name and app_name not in ("up", "the", "a", "an"):
@@ -381,10 +371,6 @@ class ComputerControlRuntime:
             observe_bundle = pre.observation.app.bundle_id
 
         obs0 = pre.observation
-        from services.computer_control.selector import filter_candidate_targets
-        filtered_targets = filter_candidate_targets(obs0.targets, max_candidates=40)
-        if filtered_targets or not obs0.targets:
-            object.__setattr__(obs0, "targets", tuple(filtered_targets))
 
         print(f"3 CANDIDATES targets={len(obs0.targets)}", flush=True)
         allowed = derive_allowed_apps(cmd_text, obs0.frontmost, obs0.running_apps, installed_apps=installed) or frozenset({obs0.app.bundle_id})

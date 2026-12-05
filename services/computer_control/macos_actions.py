@@ -48,6 +48,10 @@ class PyObjCActionBackend(PyObjCAXBackend):
         err, window = self.copy(app_element, "AXMainWindow")
         return window if err == 0 else None
 
+    def focused_window(self, app_element: Any) -> Optional[Any]:
+        err, window = self.copy(app_element, "AXFocusedWindow")
+        return window if err == 0 else None
+
     def focused_element(self, app_element: Any) -> Optional[Any]:
         err, element = self.copy(app_element, "AXFocusedUIElement")
         return element if err == 0 else None

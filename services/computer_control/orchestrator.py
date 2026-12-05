@@ -249,7 +249,7 @@ class Orchestrator:
         idx, args = raw.get("target_index"), raw.get("args") if isinstance(raw.get("args"), dict) else {}
         target = obs.targets[idx] if isinstance(idx, int) and 0 <= idx < len(obs.targets) else None
         app = obs.app
-        if op == Op.ACTIVATE_APP.value and isinstance(args.get("bundle_id"), str):
+        if op in (Op.ACTIVATE_APP.value, Op.QUIT_APP.value) and isinstance(args.get("bundle_id"), str):   # the NAMED app
             try:
                 app = AppIdentity(bundle_id=args["bundle_id"], pid=0)
             except Exception:
@@ -258,7 +258,7 @@ class Orchestrator:
             else None
         reason = s.stop_reason if s.is_terminal else (s.history[-1].reason if s.history else None)
         self._audit(lambda n: record_for_decision(s.session_id, n, self._source, op, target, app, s.state.value,
-                                                  reason, key))
+                                                  reason, key, obs=obs))
 
     def _propose(self, raw: Any, obs: Observation):
         """session.propose + exactly one audit record when the decision is NOT dispatched to the worker."""
@@ -379,7 +379,7 @@ class Orchestrator:
 
         def not_dispatched() -> None:
             self._audit(lambda n: record_for_decision(s.session_id, n, self._source, request.op.value, target, app,
-                                                      s.state.value, s.stop_reason, key))
+                                                      s.state.value, s.stop_reason, key, obs=obs))
 
         if not fresh:                                       # defensive: the session guarantees this
             s.halt("FRESHNESS_CHECK_FAILED")
@@ -403,7 +403,7 @@ class Orchestrator:
             detail = getattr(e, "worker_error", None)              # the worker's own exception type, if reported
             s.fail(f"ACT_OUTCOME_UNKNOWN:{type(e).__name__}" + (f":{detail}"[:80] if detail else ""))
             self._audit(lambda n: record_for_decision(s.session_id, n, self._source, request.op.value, target, app,
-                                                      s.state.value, s.stop_reason, key).model_copy(
+                                                      s.state.value, s.stop_reason, key, obs=obs).model_copy(
                 update={"execution": None, "verification": None}))           # outcome genuinely unknown
             self._stopped("after_execute")
             return None
@@ -415,7 +415,7 @@ class Orchestrator:
             "obs_after_worker": result.evidence.get("obs_after") if result.evidence else None,
             "evidence": dict(result.evidence)}))
         s.record_result(result)
-        self._audit(lambda n: record_for_result(request, result, self._source, n, obs.app))
+        self._audit(lambda n: record_for_result(request, result, self._source, n, obs.app, obs=obs))
         if self._stopped("after_execute"):
             return None
         return result

@@ -99,39 +99,9 @@ SHORTCUT_LOOKUP: Dict[str, ShortcutSpec] = {
     "take a screenshot": KeyboardShortcutSpec(21, ("cmd", "shift"), "screenshot"),
 
     # Keystroke Intents
-    "enter": KeyboardShortcutSpec(36, (), "press_enter"),
-    "hit enter": KeyboardShortcutSpec(36, (), "press_enter"),
-    "press enter": KeyboardShortcutSpec(36, (), "press_enter"),
-    "click enter": KeyboardShortcutSpec(36, (), "press_enter"),
-    "press the enter key": KeyboardShortcutSpec(36, (), "press_enter"),
-    "hit the enter key": KeyboardShortcutSpec(36, (), "press_enter"),
-    "click the enter key": KeyboardShortcutSpec(36, (), "press_enter"),
-    "return": KeyboardShortcutSpec(36, (), "press_enter"),
-    "hit return": KeyboardShortcutSpec(36, (), "press_enter"),
-    "press return": KeyboardShortcutSpec(36, (), "press_enter"),
-    "click return": KeyboardShortcutSpec(36, (), "press_enter"),
-    "press the return key": KeyboardShortcutSpec(36, (), "press_enter"),
-    "hit the return key": KeyboardShortcutSpec(36, (), "press_enter"),
-    "click the return key": KeyboardShortcutSpec(36, (), "press_enter"),
-    "go to the next line": KeyboardShortcutSpec(36, (), "press_enter"),
-    "go to next line": KeyboardShortcutSpec(36, (), "press_enter"),
-    "next line": KeyboardShortcutSpec(36, (), "press_enter"),
-    "new line": KeyboardShortcutSpec(36, (), "press_enter"),
-    "move to the next line": KeyboardShortcutSpec(36, (), "press_enter"),
-    "move to next line": KeyboardShortcutSpec(36, (), "press_enter"),
-    "tab": KeyboardShortcutSpec(48, (), "press_tab"),
-    "hit tab": KeyboardShortcutSpec(48, (), "press_tab"),
-    "press tab": KeyboardShortcutSpec(48, (), "press_tab"),
-    "space": KeyboardShortcutSpec(49, (), "press_space"),
-    "hit space": KeyboardShortcutSpec(49, (), "press_space"),
-    "press space": KeyboardShortcutSpec(49, (), "press_space"),
-    "escape": KeyboardShortcutSpec(53, (), "press_escape"),
-    "hit escape": KeyboardShortcutSpec(53, (), "press_escape"),
-    "press escape": KeyboardShortcutSpec(53, (), "press_escape"),
-    "backspace": KeyboardShortcutSpec(51, (), "press_delete"),
-    "hit backspace": KeyboardShortcutSpec(51, (), "press_delete"),
-    "delete": KeyboardShortcutSpec(51, (), "press_delete"),
-    "hit delete": KeyboardShortcutSpec(51, (), "press_delete"),
+    # Single keys (enter/return, new line, tab, space, escape, delete/backspace) are NOT shortcuts: the fast
+    # path's key grammar turns them into audited press_key decisions on the focused text field, so they
+    # are gated and verified like any other action (DECISIONS.md #10).
 
     # Scroll Up (delta_y > 0)
     "scroll": ScrollShortcutSpec(-80, "scroll_down"),

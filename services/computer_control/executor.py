@@ -291,8 +291,13 @@ def execute_action(request: ActionRequest, *, utterance: str, allowed_apps: Froz
         main = backend.main_window(handles.app)
         is_main = main is not None and backend.same(main, window)
         evidence["window_main_before"] = is_main
+        observed_window = obs.windows[target.window_index] if target.window_index is not None else None
+        read_focused = getattr(backend, "focused_window", None)        # no reader: a sheet is never accepted
+        live_sheet = (observed_window is not None and observed_window.role == "AXSheet" and read_focused is not None
+                      and backend.same(read_focused(handles.app), window))
+        evidence["window_sheet_before"] = live_sheet
         if request.op is not Op.FOCUS:
-            _check(is_main, ActionStatus.BLOCKED, "NOT_MAIN_WINDOW_LIVE")
+            _check(is_main or live_sheet, ActionStatus.BLOCKED, "NOT_MAIN_WINDOW_LIVE")   # DECISIONS.md #12
 
         runners = {
             Op.FOCUS: _focus, Op.SET_TEXT: _set_text, Op.SCROLL: _scroll, Op.PRESS: _press,

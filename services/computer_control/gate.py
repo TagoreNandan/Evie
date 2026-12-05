@@ -144,7 +144,8 @@ def evaluate(ctx: GateContext, policy: GatePolicy = DEFAULT_POLICY) -> GateDecis
             return _block(RiskLevel.LOW, "CONTROL_DISABLED")
         if not target_class_validated(ctx.op, target):
             return _block(RiskLevel.LOW, "TARGET_CLASS_NOT_VALIDATED")
-        if ctx.op in _MAIN_WINDOW_OPS and (ctx.window is None or not ctx.window.is_main):
+        if ctx.op in _MAIN_WINDOW_OPS and (ctx.window is None or not (
+                ctx.window.is_main or (ctx.window.role == "AXSheet" and ctx.window.is_focused))):   # DECISIONS #12
             return _block(RiskLevel.LOW, "NOT_MAIN_WINDOW")
         if ctx.op is Op.PRESS_KEY and target.focused is not True:
             return _block(RiskLevel.LOW, "TEXT_AREA_NOT_FOCUSED")          # keys go to the focused element
