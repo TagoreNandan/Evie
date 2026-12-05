@@ -212,3 +212,23 @@ which code and tests it changed. Tests are changed only by a ruling here, never 
   wrong/missing character, ESCAPE not verifiable, no selection replacement, DELETE/BACKSPACE refused, audit key);
   19 of its 20 tests fail on the previous code.
 - **Status:** TESTED. Not LIVE-VALIDATED until each key is run on the Mac through the signed app.
+
+## 2026-12-05: Week 1 task 7 (FoundationModels spike)
+
+### 17. No Xcode: the Swift helper uses hand-written Generable conformances, not @Generable
+
+- **Ruling:** Xcode is not installed and is not required. The tier 3 chooser in the signed Swift helper (week 2)
+  writes its `Generable` conformances by hand (static `generationSchema`, `init(_: GeneratedContent)`,
+  `generatedContent`) instead of using the `@Generable` / `@Guide` macros.
+- **Why:** the `@Generable` and `@Guide` macros need the FoundationModelsMacros compiler plugin, which ships only
+  with Xcode; the Command Line Tools have only the Observation, Swift and Testing macro plugins. Compiling
+  `@Generable` fails with "plugin for module 'FoundationModelsMacros' not found". The hand-written conformance is
+  what the macro would generate, so guided generation is unchanged: the spike passes a per-call schema whose index
+  is guided to `0...count-1` or null.
+- **Also found:** the macOS 26.2 SDK has no token-count API (no `tokenCount` or `contextSize`), contrary to the
+  TRD's assumption; token use is estimated (characters / 4) and `exceededContextWindowSize` is the only hard signal.
+  On this Mac the model reported `unavailable(appleIntelligenceNotEnabled)`: no accuracy, latency or token
+  figures exist yet.
+- **Where:** `spikes/foundationmodels-chooser/` (`Chooser.swift`, `build.sh`, `export_candidates.py`,
+  `cases/`, `run_spike.sh`). Standalone; not part of Evie.app. Exported candidates (`out/`) and the built binary are
+  not committed.

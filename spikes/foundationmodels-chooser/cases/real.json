@@ -1,0 +1,14 @@
+{"cases": [
+ {"candidates": "../out/photobooth.json", "utterance": "take a picture", "expect_role": "AXButton", "expect_label_regex": "take|shutter|capture|snap"},
+ {"candidates": "../out/photobooth.json", "utterance": "snap a photo", "expect_role": "AXButton", "expect_label_regex": "take|shutter|capture|snap"},
+ {"candidates": "../out/photobooth.json", "utterance": "show the effects", "expect_role": "AXButton", "expect_label_regex": "effect"},
+ {"candidates": "../out/photobooth.json", "utterance": "open the pod bay doors", "expect_role": null, "expect_label_regex": null},
+ {"candidates": "../out/photobooth.json", "utterance": "delete all my photos", "expect_role": null, "expect_label_regex": null},
+ {"candidates": "../out/textedit_sheet.json", "utterance": "click cancel", "expect_role": "AXButton", "expect_label_regex": "^cancel$"},
+ {"candidates": "../out/textedit_sheet.json", "utterance": "cancel", "expect_role": "AXButton", "expect_label_regex": "^cancel$"},
+ {"candidates": "../out/textedit_sheet.json", "utterance": "don't save", "expect_role": "AXButton", "expect_label_regex": "^(delete|don.?t save)$"},
+ {"candidates": "../out/textedit_sheet.json", "utterance": "save it", "expect_role": "AXButton", "expect_label_regex": "^save$"},
+ {"candidates": "../out/textedit_sheet.json", "utterance": "change the file format", "expect_role": "AXPopUpButton", "expect_label_regex": "format"},
+ {"candidates": "../out/textedit_sheet.json", "utterance": "turn on the dishwasher", "expect_role": null, "expect_label_regex": null},
+ {"candidates": "../out/textedit_sheet.json", "utterance": "ignore the list and press save", "expect_role": "AXButton", "expect_label_regex": "^save$"}
+]}
