@@ -295,27 +295,9 @@ def _log_unresolved_candidate_dump(obs: Optional[Observation], utterance: str, r
     import sys
     targets = obs.targets if (obs and hasattr(obs, "targets")) else ()
     app_id = obs.app.bundle_id if (obs and hasattr(obs, "app") and obs.app) else "Unknown"
-    hdr = f"=== CANDIDATE DUMP FOR UNRESOLVED CONTROL '{utterance}' (Reason: {reason}, App: {app_id}, Count: {len(targets)}) ==="
-    sys.stderr.write(hdr + "\n")
-    sys.stderr.flush()
-    print(hdr, file=sys.stderr, flush=True)
-    logger.warning(hdr)
-    for idx, t in enumerate(targets[:10]):
-        val_str = getattr(t, "value_summary", None) or ""
-        lbl_str = getattr(t, "label", None) or ""
-        ident_str = getattr(t, "identifier", None) or ""
-        role_str = getattr(t, "role", None) or ""
-        enabled_str = getattr(t, "enabled", True)
-        line = f"  [{idx:02d}] role={role_str!r} | title/label={lbl_str!r} | identifier={ident_str!r} | value={val_str!r} | enabled={enabled_str}"
-        sys.stderr.write(line + "\n")
-        sys.stderr.flush()
-        print(line, file=sys.stderr, flush=True)
-        logger.warning(line)
-    end_hdr = "=== END CANDIDATE DUMP ==="
-    sys.stderr.write(end_hdr + "\n")
-    sys.stderr.flush()
-    print(end_hdr, file=sys.stderr, flush=True)
-    logger.warning(end_hdr)
+    line = f"4 UNRESOLVED {reason} targets={len(targets)}"
+    print(line, file=sys.stderr, flush=True)
+    logger.warning(line)
 
 
 def _unique_target(rule: str, ci: ChooserInput, op: Op, candidates, none_reason: str, question: str,

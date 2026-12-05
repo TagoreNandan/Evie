@@ -17,7 +17,6 @@ from services.computer_control.chooser import (
     TargetSummary,
 )
 from services.computer_control.models import normalize
-from services.event_log import get_active_raw_command
 import logging
 import re
 
@@ -207,7 +206,7 @@ class UniversalActionSelector(ChooserProvider):
         self.llm_transport = llm_transport
 
     def choose(self, chooser_input: ChooserInput) -> Any:
-        print(f"5 {get_active_raw_command() or chooser_input.utterance}", flush=True)
+        print("5 CHOOSE", flush=True)
         if self.llm_provider is not None:
             try:
                 res = self.llm_provider.choose(chooser_input)

@@ -397,13 +397,7 @@ class ComputerControlRuntime:
         if filtered_targets or not obs0.targets:
             object.__setattr__(obs0, "targets", tuple(filtered_targets))
 
-        print(f"=== ROUTER OBSERVED CANDIDATES FOR '{cmd_text}' (App: {obs0.app.bundle_id}, Count: {len(obs0.targets)}) ===", flush=True)
-        logger.warning("=== ROUTER OBSERVED CANDIDATES FOR '%s' (App: %s, Count: %d) ===", cmd_text, obs0.app.bundle_id, len(obs0.targets))
-        for idx, t in enumerate(obs0.targets):
-            print(f"  [{idx:02d}] role={t.role!r} | title/label={t.label!r} | identifier={t.identifier!r} | enabled={t.enabled}", flush=True)
-            logger.warning("  [%02d] role=%r | title/label=%r | identifier=%r | enabled=%s", idx, t.role, t.label, t.identifier, t.enabled)
-        print(f"=== END ROUTER OBSERVED CANDIDATES ===", flush=True)
-        logger.warning("=== END ROUTER OBSERVED CANDIDATES ===")
+        print(f"3 CANDIDATES targets={len(obs0.targets)}", flush=True)
         allowed = derive_allowed_apps(cmd_text, obs0.frontmost, obs0.running_apps, installed_apps=installed) or frozenset({obs0.app.bundle_id})
         session = ComputerControlSession(f"cc-{uuid.uuid4().hex[:12]}", cmd_text, allowed, clock=self.clock, installed_apps=installed)
         try:
@@ -431,7 +425,7 @@ class ComputerControlRuntime:
                 result = orchestrator.run_command(_InstalledChooser(), observe_bundle)
             except Exception as e:
                 import traceback
-                print(f"EXCEPT IN RUN_COMMAND: {type(e).__name__}: {e}", flush=True)
+                print(f"EXCEPT IN RUN_COMMAND: {type(e).__name__}", flush=True)
                 traceback.print_exc()
                 raise
 

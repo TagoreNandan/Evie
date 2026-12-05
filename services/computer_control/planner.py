@@ -14,7 +14,6 @@ import re
 import time
 import uuid
 from typing import Any, Callable, Dict, FrozenSet, List, Literal, Optional, Sequence, Set, Tuple, Union
-from services.event_log import get_active_raw_command
 
 from pydantic import Field, model_validator, ValidationError
 
@@ -252,7 +251,7 @@ class RuleBasedPlannerProvider(PlannerProvider):
     Used for core state machine execution without requiring a external LLM.
     """
     def choose_action(self, planner_input: PlannerInput) -> PlannerOutput:
-        print(f"5 {get_active_raw_command() or planner_input.goal}", flush=True)
+        print("5 CHOOSE", flush=True)
         goal = planner_input.goal.strip()
         goal_lower = goal.lower()
         obs_id = planner_input.obs_id

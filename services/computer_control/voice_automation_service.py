@@ -192,7 +192,7 @@ class VoiceAutomationService:
 
             from services.event_log import set_active_raw_command
             set_active_raw_command(transcript)
-            print(f"1 {transcript}")
+            print("1 COMMAND_RECEIVED")
             get_event_log().set_request_context(request_id, session_id)
             emit_event("COMMAND_RECEIVED", f"Voice IPC command received: {transcript}", request_id=request_id, session_id=session_id)
 
@@ -200,7 +200,7 @@ class VoiceAutomationService:
             ok, reasons = True, []
 
             target_b = getattr(self.runtime, "target_bundle_id", None) if self.runtime else None
-            logger.info("VoiceAutomationService processing transcript: %r (target_bundle_id=%r)", transcript, target_b)
+            logger.info("VoiceAutomationService processing command (target_bundle_id=%r)", target_b)
             try:
                 summary = computer_control_router.handle(transcript)
             finally:

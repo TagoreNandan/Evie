@@ -81,9 +81,7 @@ def find_app_request(message: str) -> Optional[str]:
     Deterministic fallback detection of "open/launch/start <allow-listed app>".
     Returns the canonical app name, or None. Never extracts free text.
     """
-    from services.event_log import get_active_raw_command
-    cmd_text = message or get_active_raw_command()
-    print(f"2 {cmd_text}")
+    print("2 CLASSIFY")
     match = _REQUEST_PATTERN.search(message or "")
     if not match:
         return None

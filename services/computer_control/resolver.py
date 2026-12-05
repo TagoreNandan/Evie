@@ -8,7 +8,6 @@ never a silent choice between several matches. No AppKit or AX access.
 """
 
 from typing import List, Literal, Optional, Tuple
-from services.event_log import get_active_raw_command
 
 from pydantic import Field, model_validator
 
@@ -242,7 +241,7 @@ def _consistent(spec: TargetSpec, t: ObservedTarget) -> bool:
 
 
 def resolve(observation: Observation, spec: TargetSpec, utterance: Optional[str] = None) -> ResolutionOutcome:
-    print(f"4 {get_active_raw_command()}", flush=True)
+    print("4 RESOLVE", flush=True)
     global _RESOLVER_CALL_COUNT
     _RESOLVER_CALL_COUNT += 1
 
@@ -368,7 +367,7 @@ def _visual_node_key(node: SemanticNode) -> Tuple:
 
 
 def resolve_semantic(observation: SystemObservation, spec: SemanticTargetSpec) -> ResolutionOutcome:
-    print(f"4 {get_active_raw_command()}", flush=True)
+    print("4 RESOLVE", flush=True)
     """
     Generalized semantic target resolver against a SystemObservation tree.
     Supports exact, identifier, visual ordinal, and relational resolution.

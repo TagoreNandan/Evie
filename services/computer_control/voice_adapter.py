@@ -65,7 +65,7 @@ class VoiceGoalAdapter:
         Validates untrusted voice text and submits it to GoalExecutionOrchestrator.
         """
         set_active_raw_command(voice_text)
-        print(f"1 {voice_text}")
+        print("1 COMMAND_RECEIVED")
         if not voice_text or not isinstance(voice_text, str) or not voice_text.strip():
             return VoiceGoalResult(
                 goal_id=goal_id or "",

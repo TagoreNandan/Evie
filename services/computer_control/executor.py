@@ -27,7 +27,6 @@ import time
 from functools import partial
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, FrozenSet, Optional, Protocol, Tuple
-from services.event_log import get_active_raw_command
 
 from services.computer_control.actions import get_definition
 from services.computer_control.frontmost import FrontmostCheck
@@ -191,7 +190,7 @@ def execute_action(request: ActionRequest, *, utterance: str, allowed_apps: Froz
                    clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
                    now: Callable[[], float] = time.time) -> Tuple[ActionResult, Optional[ObservationCache]]:
     """Run ONE closed action. Returns the result and the refreshed cache (the old observation is spent)."""
-    print(f"7 {get_active_raw_command() or utterance}", flush=True)
+    print("7 EXECUTE", flush=True)
     requested_at = now()
     evidence: Dict[str, Any] = {"obs_before": request.obs_id, "frontmost_agreed": frontmost.agreed,
                                 "frontmost": frontmost.app.bundle_id if frontmost.app else None,

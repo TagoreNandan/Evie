@@ -670,7 +670,7 @@ def voice_command_endpoint(req: VoiceCommandRequest):
         pass
     from services.event_log import set_active_raw_command
     set_active_raw_command(req.transcript)
-    print(f"1 {req.transcript}")
+    print("1 COMMAND_RECEIVED")
     from services import speaker_verification, tool_router, voice_pipeline
     active_tone = tone.get_tone_preference(DB_PATH)
     audio = req.audio_wav_base64
@@ -778,12 +778,12 @@ def voice_automation_endpoint(req: VoiceAutomationRequest):
 
     from services.event_log import set_active_raw_command
     set_active_raw_command(transcript)
-    print(f"1 {transcript}")
+    print("1 COMMAND_RECEIVED")
 
     session_ended = {"status": "SESSION_ENDED", "reply": "Voice automation stopped. Please start it again."}
     try:
         res = client.command(session_id, transcript, allow_autostart=False)
-        print(f"RES DICT: {res}", flush=True)
+        print(f"RES status={res.get('action_outcome') or res.get('status')}" if isinstance(res, dict) else "RES non-dict", flush=True)
         if isinstance(res, dict):
             raw_outcome = res.get("action_outcome") or res.get("status")
             if raw_outcome in ("ASKING", "ERROR", "CLARIFICATION_NEEDED") or res.get("status") in ("ASKING", "ERROR"):

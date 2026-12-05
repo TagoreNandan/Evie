@@ -11,7 +11,6 @@ the frontmost app at session start (derive_allowed_apps) - never from screen tex
 import re
 from dataclasses import dataclass, field
 from typing import Any, FrozenSet, Iterable, Optional
-from services.event_log import get_active_raw_command
 
 from pydantic import Field
 
@@ -110,7 +109,6 @@ def _identifier_words(target) -> str:
 
 
 def evaluate(ctx: GateContext, policy: GatePolicy = DEFAULT_POLICY) -> GateDecision:
-    print(f"6 {get_active_raw_command()}", flush=True)
     definition = get_definition(ctx.op)
     target = ctx.target.target if ctx.target is not None else None
 

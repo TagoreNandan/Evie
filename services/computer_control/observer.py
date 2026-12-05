@@ -22,7 +22,6 @@ import uuid
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Literal, Optional, Protocol, Sequence, Tuple
-from services.event_log import get_active_raw_command
 
 from pydantic import Field
 
@@ -633,7 +632,7 @@ def observe_app_with_handles(backend: AXBackend, app_element: Any, app: AppIdent
                               clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
                               now: Callable[[], float] = time.time,
                               obs_id: Optional[str] = None) -> Tuple[Observation, ObservationHandles]:
-    print(f"3 {get_active_raw_command()}", flush=True)
+    print("3 OBSERVE", flush=True)
     obs_id = obs_id or f"obs-{uuid.uuid4().hex[:16]}"
     started = clock()
     running = tuple(running_apps)[:500]
@@ -715,10 +714,7 @@ def observe_app_with_handles(backend: AXBackend, app_element: Any, app: AppIdent
         ax_errors=ax_errors, caps_hit=tuple(sorted(result.caps)), menu_bar_pruned=True, evie_self=evie,
         web_area_present=result.web, duration_ms=round((clock() - started) * 1000, 1),
         fingerprint=_fingerprint(targets, window_keys))
-    print(f"=== OBSERVER GENERATED {len(targets)} TARGETS FOR APP {app.bundle_id} ===", flush=True)
-    for idx, t in enumerate(targets):
-        print(f"  [{idx:02d}] role={t.role!r} | title/label={t.label!r} | identifier={t.identifier!r} | enabled={t.enabled}", flush=True)
-    print(f"=== END OBSERVER GENERATED TARGETS ===", flush=True)
+    print(f"3 OBSERVED targets={len(targets)}", flush=True)
     handles = ObservationHandles(app=app_element, windows=[w.element for w in windows],
                                  targets=[n["element"] for n in chosen])
     return observation, handles

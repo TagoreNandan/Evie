@@ -16,7 +16,6 @@ unrecognised with no provider fails closed to ASK.
 """
 
 from typing import Any, List, Literal, Optional, Sequence, Tuple, Union
-from services.event_log import get_active_raw_command
 
 from pydantic import Field
 
@@ -166,7 +165,7 @@ def choose(utterance: str, observation: Observation, *, allowed_apps: Sequence[s
            recent: Sequence[RecentAction] = (), step: int = 1, budget_remaining: int = 0,
            provider: Optional[ChooserProvider] = None, installed_apps: Sequence[AppRef] = ()) -> ChooserOutcome:
     """Exactly one validated outcome for this utterance against THIS observation."""
-    print(f"5 {get_active_raw_command() or utterance}", flush=True)
+    print("5 CHOOSE", flush=True)
     _, norm = normalize_voice_transcript(utterance)
     effective_utterance = norm if norm else utterance
     steps = extract_steps(effective_utterance)

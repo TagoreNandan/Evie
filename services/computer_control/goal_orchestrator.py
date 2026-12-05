@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, FrozenSet, List, Literal, Optional, Sequ
 
 from pydantic import Field, model_validator
 
-from services.event_log import emit_event, get_active_raw_command
+from services.event_log import emit_event
 from services.computer_control.actions import enabled_ops, get_definition, is_enabled
 from services.computer_control.audit import record_for_decision, record_for_result
 from services.computer_control.context import GoalContext, GoalContextManager
@@ -550,8 +550,8 @@ class GoalExecutionOrchestrator:
 
             # 7. Evaluate Code-Owned Safety Gate
             gate_ctx = context_for(action.op, action.args, resolved_target, obs, self._allowed_apps)
-            print(f"6 {get_active_raw_command()}", flush=True)
             gate = evaluate(gate_ctx, self._policy)
+            print(f"6 {gate.outcome.value} {gate.reason}", flush=True)
             emit_event(
                 "SAFETY_GATE",
                 f"Safety gate decision: {gate.outcome.value} - {gate.reason}",
@@ -624,7 +624,7 @@ class GoalExecutionOrchestrator:
                 return cross_check(readings)
 
             try:
-                print(f"7 {get_active_raw_command()}", flush=True)
+                print("7 EXECUTE", flush=True)
                 res, fresh_obs = execute_action(
                     req,
                     utterance=current_goal_text,
