@@ -173,39 +173,14 @@ class WorkerExited(RuntimeError):
     pass
 
 
-_CACHED_PYTHON_BIN: Optional[str] = None
-
-
-def _find_python_executable() -> str:
-    global _CACHED_PYTHON_BIN
-    if _CACHED_PYTHON_BIN is not None:
-        return _CACHED_PYTHON_BIN
-    venv_py = os.path.join(str(PROJECT_ROOT), ".venv", "bin", "python")
-    candidates = [sys.executable, venv_py, "/opt/miniconda3/bin/python3", "/usr/bin/python3", "/opt/homebrew/bin/python3"]
-    for py in candidates:
-        if not py or not os.path.exists(py):
-            continue
-        try:
-            res = subprocess.run([py, "-c", "import AppKit, Quartz, ApplicationServices; print('OK')"], capture_output=True, timeout=2.0)
-            if res.returncode == 0:
-                _CACHED_PYTHON_BIN = py
-                return py
-        except Exception:
-            pass
-    _CACHED_PYTHON_BIN = sys.executable
-    return sys.executable
-
-
 class _PopenHandle:
     """The real worker process. Fixed argv, no shell; routes stderr to worker_crash.log so tracebacks are never swallowed."""
 
     def __init__(self):
-        python_bin = _find_python_executable()
-        logger.info("Launching ComputerControlWorker subprocess with python: %s", python_bin)
         self.crash_log_path = os.path.join(str(PROJECT_ROOT), "worker_crash.log")
         self._log_file = open(self.crash_log_path, "a", encoding="utf-8")
         self.proc = subprocess.Popen(
-            [python_bin, "-m", WORKER_MODULE], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            [sys.executable, "-m", WORKER_MODULE], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=self._log_file, cwd=str(PROJECT_ROOT), shell=False, close_fds=True,
         )
         self.pid = self.proc.pid

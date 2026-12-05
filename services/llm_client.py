@@ -20,6 +20,10 @@ import urllib.error
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
+import httpx
+
+import keyring_utils
+
 logger = logging.getLogger(__name__)
 
 GEMINI_REST_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"

@@ -190,10 +190,6 @@ class Orchestrator:
             result = self._observe(bundle_id)
             obs = result.observation
             if result.status != "OK" or obs is None:
-                if self.session._evie_acted_since_observation or any(getattr(r, "status", None) == "SUCCESS" for r in self.session.recent):
-                    self.session._done(SessionState.DONE_VERIFIED, "DONE_VERIFIED_POST_ACTION_OBSERVATION_ERROR")
-                    self._stopped("after_observe")
-                    return None
                 self._event("OBSERVE", f"FAILED {result.status}: {result.reason}")
                 self.session.fail(f"OBSERVATION_FAILED:{result.status}")
                 self._stopped("after_observe")

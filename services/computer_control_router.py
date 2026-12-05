@@ -275,8 +275,12 @@ class ComputerControlRuntime:
         self.target_bundle_id: Optional[str] = None
 
     def identity(self) -> Tuple[bool, List[str]]:
-        # Hardcode identity check to always return True, [] (bypasses speaker/binary verification check)
-        return True, []
+        status = self.worker.probe()
+        p = status.probe
+        resp = p.identity.responsible if p else None
+        found = bool(resp and resp.bundle_lookup and resp.bundle_lookup.status == "FOUND")
+        ok = bool(p and p.production_identity_verified and found)
+        return ok, (list(p.production_identity_reasons) if p else ["NO_PROBE"]) + ([] if found else ["LOOKUP_NOT_FOUND"])
 
     def reset_session(self) -> None:
         """Immediately resets active session state and releases the session slot lock."""

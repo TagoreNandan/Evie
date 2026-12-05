@@ -197,13 +197,7 @@ class UniversalActionSelector(ChooserProvider):
 
     def __init__(self, llm_provider: Optional[ChooserProvider] = None, llm_transport: Optional[Callable[[str], str]] = None):
         self.llm_provider = llm_provider
-        if llm_transport is None:
-            try:
-                from services.llm_client import call_llm
-                llm_transport = call_llm
-            except Exception:
-                pass
-        self.llm_transport = llm_transport
+        self.llm_transport = llm_transport          # injected only: no implicit cloud model (offline by default)
 
     def choose(self, chooser_input: ChooserInput) -> Any:
         print("5 CHOOSE", flush=True)

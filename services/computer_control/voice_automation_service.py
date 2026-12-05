@@ -194,16 +194,20 @@ class VoiceAutomationService:
             get_event_log().set_request_context(request_id, session_id)
             emit_event("COMMAND_RECEIVED", "Voice IPC command received", request_id=request_id, session_id=session_id)
 
-            # Identity check bypassed for development / voice model missing environment
-            ok, reasons = True, []
+            if self.runtime:
+                ok, reasons = self.runtime.identity()
+                if not ok:
+                    return {
+                        "status": "ERROR",
+                        "request_id": request_id,
+                        "session_id": session_id,
+                        "error": "IDENTITY_NOT_VERIFIED",
+                        "reasons": list(reasons),
+                    }, True
 
             target_b = getattr(self.runtime, "target_bundle_id", None) if self.runtime else None
             logger.info("VoiceAutomationService processing command (target_bundle_id=%r)", target_b)
-            try:
-                summary = computer_control_router.handle(transcript)
-            finally:
-                if self.runtime:
-                    self.runtime.reset_session()
+            summary = computer_control_router.handle(transcript)
 
             status = summary.get("status")
             final_state = summary.get("final_state")

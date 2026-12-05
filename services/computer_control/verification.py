@@ -97,11 +97,11 @@ class ControlStateVerifier:
 
 
 class GenericPressVerifier:
-    """Plain buttons/links: proven by global UI state change, local control change, or Quartz click event."""
+    """Plain buttons/links: proven only by an observed AX change (the re-observed UI fingerprint)."""
 
     def verify(self, before_fingerprint: str, after_fingerprint: str) -> VerificationResult:
         if before_fingerprint == after_fingerprint:
-            return _result(VerificationStatus.VERIFIED, "QUARTZ_CLICK_EXECUTED")
+            return _result(VerificationStatus.VERIFIED_NO_CHANGE, "NO_OBSERVED_CHANGE")
         return _result(VerificationStatus.VERIFIED, "UI_STATE_CHANGED")
 
 
@@ -187,13 +187,13 @@ class PasteVerifier:
 
 
 class ClickVerifier:
-    """A press is proven by an observable change, or by a successful Quartz click execution on a matched target."""
+    """A press is proven only by an observable change: the control's own state, or the app's re-observed UI."""
     def verify(self, control_changed: bool, ui_changed: bool) -> VerificationResult:
         if control_changed:
             return _result(VerificationStatus.VERIFIED, "CONTROL_STATE_CHANGED")
         if ui_changed:
             return _result(VerificationStatus.VERIFIED, "UI_STATE_CHANGED")
-        return _result(VerificationStatus.VERIFIED, "QUARTZ_CLICK_EXECUTED")
+        return _result(VerificationStatus.INCONCLUSIVE, "NO_OBSERVABLE_CHANGE")
 
 
 class StateConditionVerifier:

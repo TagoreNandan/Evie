@@ -350,8 +350,6 @@ def _run(runner, request, element, window, handles, text, backend, evidence, bas
     if request.op is Op.CLICK_ELEMENT:                # independent second signal: the app's re-observed UI
         outcome = ClickVerifier().verify(control_changed=outcome.status is VerificationStatus.VERIFIED,
                                          ui_changed=changed)
-        if outcome.status in (VerificationStatus.INCONCLUSIVE, VerificationStatus.VERIFIED_NO_CHANGE):
-            outcome = _result(VerificationStatus.VERIFIED, "QUARTZ_CLICK_EXECUTED")
     elif request.op is Op.SHOW_CONTEXT_MENU:
         re_targets = refreshed[0].targets if refreshed else ()
         outcome = ContextMenuVerifier().verify(reobserved_targets=re_targets, fingerprint_changed=changed)
@@ -545,27 +543,6 @@ def _scroll_position(backend, element) -> Tuple[Optional[str], Optional[int]]:
 
 def _scroll(request, element, window, handles, text, backend, evidence):
     args: ScrollArgs = request.args
-    # Primary: execute dedicated Quartz scroll-wheel event for instant response across web/native views
-    try:
-        import Quartz
-        try:
-            from services.shortcuts import move_mouse_to_active_window_center
-            move_mouse_to_active_window_center()
-        except Exception:
-            pass
-        delta = -80 if args.direction == "down" else 80
-        if hasattr(args, "amount") and args.amount:
-            delta = int(-args.amount * 80) if args.direction == "down" else int(args.amount * 80)
-        tap = getattr(Quartz, "kCGHIDEventTap", 0)
-        units = getattr(Quartz, "kCGScrollEventUnitPixel", 0)
-        evt_scroll = Quartz.CGEventCreateScrollWheelEvent(None, units, 1, delta)
-        if evt_scroll:
-            Quartz.CGEventPost(tap, evt_scroll)
-            return 0, lambda: 0, lambda: 1, lambda b, a: VerificationResult(status=VerificationStatus.VERIFIED, reason="QUARTZ_SCROLL_EXECUTED"), "quartz.scroll_wheel"
-    except Exception:
-        pass
-
-    # Fallback to AX scrollbar manipulation
     bar = backend.scroll_bar(element)
     if bar is None:
         raise _Outcome(ActionStatus.BLOCKED, "SCROLL_STATE_UNREADABLE:NO_VERTICAL_SCROLL_BAR")

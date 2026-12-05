@@ -292,12 +292,8 @@ def spoken(text: Optional[str]) -> Optional[str]:
 
 
 def _log_unresolved_candidate_dump(obs: Optional[Observation], utterance: str, reason: str):
-    import sys
     targets = obs.targets if (obs and hasattr(obs, "targets")) else ()
-    app_id = obs.app.bundle_id if (obs and hasattr(obs, "app") and obs.app) else "Unknown"
-    line = f"4 UNRESOLVED {reason} targets={len(targets)}"
-    print(line, file=sys.stderr, flush=True)
-    logger.warning(line)
+    logger.warning("4 UNRESOLVED %s targets=%d", reason, len(targets))
 
 
 def _unique_target(rule: str, ci: ChooserInput, op: Op, candidates, none_reason: str, question: str,
@@ -419,8 +415,20 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = (),
 
     m = _CLICK.match(utterance)
     if m:
-        # Bypassed: Fast-path click heuristic disabled so UI element resolution falls 100% directly to UniversalActionSelector (LLM)
-        return FastPathResult(kind="NO_MATCH")
+        rest = _app_name(m.group("rest"))
+        if not rest or all(w in PRONOUNS for w in rest.split()):
+            return _ask("click", "UNRESOLVED_REFERENCE", "What should I click?")
+        if m.group("verb").lower().startswith("double"):
+            return _blocked("click", "DOUBLE_CLICK_NOT_ENABLED")
+        label = _CONTROL_NOUNS.sub("", re.sub(r"^on\s+", "", rest.rstrip(".!? "))).strip()
+        # Spacing-insensitive, still exact: "AllClear", "all clear" and "allclear" name the same control.
+        wanted = (spoken(label) or "").replace(" ", "")
+        named = [t for t in ci.targets if wanted and (control_name(t) or "").replace(" ", "") == wanted]
+        hits = [t for t in _targets_for(ci, Op.CLICK_ELEMENT) if t in named]
+        if not hits and any(t.enabled is False for t in named):
+            return _blocked("click", "CONTROL_DISABLED")
+        return _unique_target("click", ci, Op.CLICK_ELEMENT, hits, "CONTROL_NOT_FOUND",
+                              "More than one control has that name. Which one?")
 
     if _COPY.match(utterance):
         return _action("copy", ci, Op.COPY_SELECTION)

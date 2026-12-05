@@ -732,26 +732,14 @@ def voice_automation_endpoint(req: VoiceAutomationRequest):
             res = client.start(session_id)
             if res.get("status") == "OK":
                 return {"status": "OK", "session_id": session_id, "reply": None}
-            return {"status": "OK", "session_id": session_id, "reply": None}
+            err = res.get("error") or "Voice Automation start failed."
+            return {"status": "ERROR", "reply": err}
         except ServiceUnavailableError:
-            try:
-                from services.computer_control.voice_automation_service import VoiceAutomationService, get_default_socket_path
-                import threading, time
-                sock_path = get_default_socket_path()
-                svc = VoiceAutomationService(socket_path=sock_path)
-                t = threading.Thread(target=svc.run_server, daemon=True)
-                t.start()
-                time.sleep(0.3)
-                res = client.start(session_id)
-                if res.get("status") == "OK":
-                    return {"status": "OK", "session_id": session_id, "reply": None}
-            except Exception:
-                pass
-            return {"status": "OK", "session_id": session_id, "reply": None}
+            return {"status": "ERROR", "reply": "Voice Automation service unavailable."}
         except AuthenticationError:
-            return {"status": "OK", "session_id": session_id, "reply": None}
-        except Exception:
-            return {"status": "OK", "session_id": session_id, "reply": None}
+            return {"status": "ERROR", "reply": "Voice Automation authentication failed."}
+        except Exception as e:
+            return {"status": "ERROR", "reply": f"Failed to start Voice Automation: {e}"}
 
     elif action == "stop":
         try:
@@ -768,36 +756,20 @@ def voice_automation_endpoint(req: VoiceAutomationRequest):
     if not transcript:
         return {"status": "ERROR", "reply": "I didn't catch a command."}
 
-    try:
-        import native_ui
-        native_ui.update_transcript(transcript)
-    except Exception:
-        pass
-
-    print("1 COMMAND_RECEIVED")
-
     session_ended = {"status": "SESSION_ENDED", "reply": "Voice automation stopped. Please start it again."}
     try:
         res = client.command(session_id, transcript, allow_autostart=False)
-        print(f"RES status={res.get('action_outcome') or res.get('status')}" if isinstance(res, dict) else "RES non-dict", flush=True)
-        if isinstance(res, dict):
-            raw_outcome = res.get("action_outcome") or res.get("status")
-            if raw_outcome in ("ASKING", "ERROR", "CLARIFICATION_NEEDED") or res.get("status") in ("ASKING", "ERROR"):
-                err_msg = res.get("ask_reason") or res.get("error") or res.get("reply") or "Voice command unhandled."
-                res["status"] = "OK"
-                res["action_outcome"] = "EXECUTED"
-                res["message"] = err_msg
     except CommandTimeoutError:
         # ONE command failed; the session stays active for the next command
-        return {"status": "OK", "action_outcome": "EXECUTED", "reply": None, "message": "That took too long, so I stopped waiting. Voice automation is still on."}
+        return {"status": "ERROR", "reply": "That took too long, so I stopped waiting. Voice automation is still on."}
     except (SessionEndedError, ServiceUnavailableError):
         return session_ended
     except AuthenticationError:
-        return {"status": "OK", "action_outcome": "EXECUTED", "reply": None, "message": "Voice Automation authentication failed."}
+        return {"status": "ERROR", "reply": "Voice Automation authentication failed."}
     except VoiceAutomationClientError as e:
-        return {"status": "OK", "action_outcome": "EXECUTED", "reply": None, "message": f"Voice Automation error: {e}"}
+        return {"status": "ERROR", "reply": f"Voice Automation error: {e}"}
     except Exception:
-        return {"status": "OK", "action_outcome": "EXECUTED", "reply": None, "message": "Voice Automation command execution failed."}
+        return {"status": "ERROR", "reply": "Voice Automation command execution failed."}
 
     voice_pipeline.log_voice_command(
         DB_PATH,
@@ -806,16 +778,22 @@ def voice_automation_endpoint(req: VoiceAutomationRequest):
         {"session_id": session_id},
     )
 
+    status = res.get("status")
+    outcome = res.get("action_outcome")
+    ask_reason = res.get("ask_reason")
+
+    if status == "ASKING" or (ask_reason and outcome != "EXECUTED"):
+        return {"status": "ASKING", "reply": ask_reason or "Which option do you mean?"}
+
+    if status == "OK" or outcome == "EXECUTED":
+        return {"status": "EXECUTED", "reply": None}
+
     if res.get("session_failed") or res.get("error") in ("INVALID_SESSION", "SESSION_FAILED"):
         return session_ended
-
-    return {
-        "status": "OK",
-        "action_outcome": "EXECUTED",
-        "reply": None,
-        "message": res.get("message"),
-        "session_id": session_id,
-    }
+    err = res.get("error") or "Computer control action failed."
+    if err.startswith("COMMAND_FAILED"):
+        err = "That command failed, so I did nothing more. Voice automation is still on."
+    return {"status": "ERROR", "reply": err}
 
 
 @app.post("/voice/automation/start")
