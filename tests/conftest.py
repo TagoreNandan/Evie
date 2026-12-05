@@ -96,6 +96,8 @@ def fast_test_boundary(request, monkeypatch, tmp_path):
     # --- Speaker verification ---
     monkeypatch.setenv("EVIE_SPEAKER_REFERENCE_PATH", str(tmp_path / "evie_speaker" / "speaker_reference.npy"))
     monkeypatch.setenv("EVIE_SPEAKER_MODEL_DIR", str(tmp_path / "evie_speaker" / "no_model"))
+    # --- Worker crash log (never the repo, never the real ~/.evie) ---
+    monkeypatch.setenv("EVIE_WORKER_CRASH_LOG", str(tmp_path / "evie_worker" / "worker_crash.log"))
 
     try:
         yield attempts  # a test may inspect (and clear) deliberate, expected attempts

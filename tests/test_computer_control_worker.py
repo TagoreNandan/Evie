@@ -370,3 +370,17 @@ def test_serve_routes_act_only_when_its_own_probe_is_ready():
     W.serve(io.StringIO(line), out, probe=_probe, act=lambda c: _act_result(c.request, ActionStatus.STALE))
     last = json.loads(out.getvalue().splitlines()[-1])
     assert last["type"] == "action_result" and last["result"]["status"] == "STALE"
+
+
+def test_crash_log_is_never_written_inside_the_code_tree(monkeypatch, tmp_path):
+    """Inside Evie.app the code tree is the sealed bundle: a file written there breaks the code signature."""
+    import services.computer_control.worker as W
+    monkeypatch.delenv("EVIE_WORKER_CRASH_LOG", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(W.subprocess, "Popen", lambda *a, **k: type("P", (), {"pid": 1})())
+    handle = W._PopenHandle()
+    try:
+        assert handle.crash_log_path == str(tmp_path / ".evie" / "worker_crash.log")
+        assert not handle.crash_log_path.startswith(str(W.PROJECT_ROOT))
+    finally:
+        handle._log_file.close()

@@ -174,10 +174,13 @@ class WorkerExited(RuntimeError):
 
 
 class _PopenHandle:
-    """The real worker process. Fixed argv, no shell; routes stderr to worker_crash.log so tracebacks are never swallowed."""
+    """The real worker process. Fixed argv, no shell; routes stderr to worker_crash.log so tracebacks are never swallowed.
+    The log lives in ~/.evie, never under PROJECT_ROOT: inside Evie.app that is the sealed bundle, and writing
+    there would break its code signature."""
 
     def __init__(self):
-        self.crash_log_path = os.path.join(str(PROJECT_ROOT), "worker_crash.log")
+        self.crash_log_path = os.getenv("EVIE_WORKER_CRASH_LOG", os.path.expanduser("~/.evie/worker_crash.log"))
+        os.makedirs(os.path.dirname(self.crash_log_path), mode=0o700, exist_ok=True)
         self._log_file = open(self.crash_log_path, "a", encoding="utf-8")
         self.proc = subprocess.Popen(
             [sys.executable, "-m", WORKER_MODULE], stdin=subprocess.PIPE, stdout=subprocess.PIPE,

@@ -78,3 +78,30 @@ which code and tests it changed. Tests are changed only by a ruling here, never 
   `~/Desktop/Evie-git-backup-2026-12-05`, still contain transcripts until deleted.
 - **Tests:** `tests/test_voice_command_log_codes_only.py` (new); `test_speaker_verification.py` and
   `test_open_app.py` updated to the codes-only schema.
+
+## Known gaps (not yet ruled on)
+
+### G1. Shortcut layer bypasses the gate, the worker and verification (week 2)
+
+- **Found:** 2026-12-05, week 1 task 4.
+- **What:** `ComputerControlRuntime._run_single_command` calls `services/shortcuts.try_handle_shortcut` *before*
+  the runtime identity check, classification, the gate and observation. A match posts Quartz `CGEvent`s
+  (`kCGHIDEventTap`) directly from the service process, not from the signed worker, and returns
+  `DONE_VERIFIED` with `"verification": "VERIFIED"` without observing anything.
+- **Bypassed:** the code-owned gate (S1) and allowed-app scope (S2); secure-field and restricted-app checks
+  (S3, Terminal and System Settings are not refused); re-observation (hard rule 3); verification (no evidence
+  behind VERIFIED); the one-signed-helper boundary (TRD 13). In the voice path the service's own identity check
+  still runs first; other callers of `runtime.run` get no identity check at all.
+- **Plan:** week 2 helper consolidation. Shortcuts become ordinary actions: classified, gated (with the target
+  app's restrictions), executed by the signed helper, and VERIFIED only on observed evidence; otherwise
+  NOT_VERIFIABLE. Media keys move to system-defined events (TRD 14.6) at the same time.
+
+### D8 (pending owner ruling). Worker timeouts: 15 s or 45 s per action
+
+- **What:** the baseline set observe and act timeouts to 15 s (`voice_automation_service.start_runtime`, pinned
+  by `test_universal_agent_pipeline.py::test_4_timeout_headroom`). The code's own comment says act must outlast
+  cold-launch verification (up to 10 s) plus settle and re-observation (up to about 8 s), which can exceed 15 s.
+  74faa74 used observe 40 s, act 45 s. The TRD targets 5 s per action for the future helper.
+- **Risk if unchanged:** a cold "open <app>" can succeed but time out at the client ("That took too long"), and the
+  late reply may desynchronise the next command.
+- **Status:** unchanged (15 s) pending a ruling; the test was not edited.
