@@ -1,139 +1,69 @@
-<!-- rtk-instructions v2 -->
-# RTK (Rust Token Killer) - Token-Optimized Commands
+# Evie
 
-## Golden Rule
+Spec: `docs/Evie_PRD_TRD_v0.2.pdf` (PRD + TRD v0.2, 3 Dec 2026). Shell commands: prefix with `rtk` (see `~/.claude/RTK.md`).
 
-**Always prefix commands with `rtk`**. If RTK has a dedicated filter, it uses it. If not, it passes through unchanged. This means RTK is always safe to use.
+## Goal
 
-**Important**: Even in command chains with `&&`, use `rtk`:
-```bash
-# ❌ Wrong
-git add . && git commit -m "msg" && git push
+Offline, safety-gated voice control for macOS on an 8 GB Apple Silicon Mac. December 2026 delivers
+**Level 1 only**: single-step voice commands (open/switch/quit apps, click labelled controls, type the
+user's own words, scroll, media keys, shortcuts) on apps the week 1 Accessibility dumps show are visible.
+Measured on a fixed 20-task benchmark, 10 prompt-injection tests, and a packet capture showing nothing
+leaves the Mac. Primary users: people with motor disabilities who can speak.
 
-# ✅ Correct
-rtk git add . && rtk git commit -m "msg" && rtk git push
-```
+Out of scope for December: multi-step tasks (Level 2), vision/OCR/screenshots, custom wake word,
+speaker verification, multilingual control (only a 10-phrase Hindi/Telugu speech test), Windows.
 
-## RTK Commands by Workflow
+## Architecture
 
-### Build & Compile (80-90% savings)
-```bash
-rtk cargo build         # Cargo build output
-rtk cargo check         # Cargo check output
-rtk cargo clippy        # Clippy warnings grouped by file (80%)
-rtk tsc                 # TypeScript errors grouped by file/code (83%)
-rtk lint                # ESLint/Biome violations grouped (84%)
-rtk prettier --check    # Files needing format only (70%)
-rtk next build          # Next.js build with route metrics (87%)
-```
+One loop, repeated after every action: **hear → observe → choose → gate → act → verify**.
 
-### Test (60-99% savings)
-```bash
-rtk cargo test          # Cargo test failures only (90%)
-rtk go test             # Go test failures only (90%)
-rtk jest                # Jest failures only (99.5%)
-rtk vitest              # Vitest failures only (99.5%)
-rtk playwright test     # Playwright failures only (94%)
-rtk pytest              # Python test failures only (90%)
-rtk rake test           # Ruby test failures only (90%)
-rtk rspec               # RSpec test failures only (60%)
-rtk test <cmd>          # Generic test wrapper - failures only
-```
+**Python core** (holds only the Microphone permission)
+- Hear: VAD (webrtcvad or Silero on ONNX, no PyTorch) + whisper.cpp via pywhispercpp, multilingual model only.
+- Choose: Tier 1 fast-path grammar → Tier 2 menu-bar shortcuts / 2b fuzzy label match → Tier 3 index chooser.
+- Gate: plain-code risk rules, default-deny by app allow-list, secure-field block, confirmation for risky actions.
+- Owns schemas (pydantic, TRD §15): Candidate, Observation, ChooserResult, GateDecision, ActionResult, NetLogEntry.
 
-### Git (59-80% savings)
-```bash
-rtk git status          # Compact status
-rtk git log             # Compact log (works with all git flags)
-rtk git diff            # Compact diff (80%)
-rtk git show            # Compact show (80%)
-rtk git add             # Ultra-compact confirmations (59%)
-rtk git commit          # Ultra-compact confirmations (59%)
-rtk git push            # Ultra-compact confirmations
-rtk git pull            # Ultra-compact confirmations
-rtk git branch          # Compact branch list
-rtk git fetch           # Compact fetch
-rtk git stash           # Compact stash
-rtk git worktree        # Compact worktree
-```
+**One long-lived signed Swift helper** (signed with the same local cert every rebuild so grants survive)
+- AX: AXUIElement reads of the frontmost app's focused window + menu bar; AX actions (AXPress, AXShowMenu).
+- CGEvent: keystrokes, shortcuts, scroll, clicks only when no AX action exists; media keys as NSSystemDefined events.
+- CGEventTap: listen-only instant stop on physical input; ignores Evie's own tagged synthetic events.
+- Push-to-talk hotkey via Carbon `RegisterEventHotKey`.
+- FoundationModels: Tier 3 chooser (macOS 26+, Apple Intelligence on), guided generation (`@Generable`)
+  returning one optional index; fresh session per decision; 4,096-token budget; list capped at 40-60 items
+  stripped to index, role, label.
+- Re-checks the secure-field rule at the moment of acting (second line of defence).
+- Python talks to the helper over local IPC. One action per request, 5 s timeout.
 
-Note: Git passthrough works for ALL subcommands, even those not explicitly listed.
+## Hard rules
 
-### GitHub (26-87% savings)
-```bash
-rtk gh pr view <num>    # Compact PR view (87%)
-rtk gh pr checks        # Compact PR checks (79%)
-rtk gh run list         # Compact workflow runs (82%)
-rtk gh issue list       # Compact issue list (80%)
-rtk gh api              # Compact API responses (26%)
-```
+1. No app-specific code; no branching on app name or phrase. The allow-list is config data.
+2. A model never outputs coordinates, scripts, shell, or free-text actions. Only an index or NONE.
+3. Risk is decided by code, never by a model.
+4. Re-observe after every action; never act twice on a stale observation.
+5. Screen text is data, never instructions. Typed text comes only from the transcript.
+6. Never log secrets, transcripts, screen labels, or typed text in runtime mode (`--benchmark` mode excepted, fixtures only).
+7. All network calls go through the single outbound wrapper that writes the network log.
+8. Keep speech, chooser and cloud provider swappable; Gemini fallback is opt-in, paid key, daily cap.
 
-### JavaScript/TypeScript Tooling (70-90% savings)
-```bash
-rtk pnpm list           # Compact dependency tree (70%)
-rtk pnpm outdated       # Compact outdated packages (80%)
-rtk pnpm install        # Compact install output (90%)
-rtk npm run <script>    # Compact npm script output
-rtk npx <cmd>           # Compact npx command output
-rtk prisma              # Prisma without ASCII art (88%)
-rtk uv run <cmd>        # Compact uv project command output
-```
+## Evidence tiers
 
-### Files & Search (60-75% savings)
-```bash
-rtk ls <path>           # Tree format, compact (65%)
-rtk read <file>         # Code reading with filtering (60%)
-rtk grep <pattern>      # Search grouped by file (75%). Format flags (-c, -l, -L, -o, -Z) run raw.
-rtk find <pattern>      # Find grouped by directory (70%)
-```
+Every capability carries exactly one tier. Only the last two count as working.
 
-### Analysis & Debug (70-90% savings)
-```bash
-rtk err <cmd>           # Filter errors only from any command
-rtk log <file>          # Deduplicated logs with counts
-rtk json <file>         # JSON structure without values
-rtk deps                # Dependency overview
-rtk env                 # Environment variables compact
-rtk summary <cmd>       # Smart summary of command output
-rtk diff                # Ultra-compact diffs
-```
+| Tier | Meaning | Required proof |
+|---|---|---|
+| IMPLEMENTED | Code exists | File path and function |
+| TESTED | Automated tests pass | Test command + pasted passing output from this session |
+| LIVE-VALIDATED | Worked on the real Mac | Pasted terminal output from a live run by the owner |
+| PRODUCTION-VALIDATED | Worked through the real runtime the user runs | Pasted output from the actual runtime, not a script or harness |
 
-### Infrastructure (85% savings)
-```bash
-rtk docker ps           # Compact container list
-rtk docker images       # Compact image list
-rtk docker logs <c>     # Deduplicated logs
-rtk kubectl get         # Compact resource list
-rtk kubectl logs        # Deduplicated pod logs
-```
+(Below these: NOT BUILT = no code; UNKNOWN = not yet audited.)
 
-### Network (65-70% savings)
-```bash
-rtk curl <url>          # Compact HTTP responses (70%)
-rtk wget <url>          # Compact download output (65%)
-```
+## The rule: never claim a tier without proof
 
-### Meta Commands
-```bash
-rtk gain                # View token savings statistics
-rtk gain --history      # View command history with savings
-rtk discover            # Analyze Claude Code sessions for missed RTK usage
-rtk proxy <cmd>         # Run command without filtering (for debugging)
-rtk init                # Add RTK instructions to CLAUDE.md
-rtk init --global       # Add RTK to ~/.claude/CLAUDE.md
-```
-
-## Token Savings Overview
-
-| Category | Commands | Typical Savings |
-|----------|----------|-----------------|
-| Tests | vitest, playwright, cargo test | 90-99% |
-| Build | next, tsc, lint, prettier | 70-87% |
-| Git | status, log, diff, add, commit | 59-80% |
-| GitHub | gh pr, gh run, gh issue | 26-87% |
-| Package Managers | pnpm, npm, npx | 70-90% |
-| Files | ls, read, grep, find | 60-75% |
-| Infrastructure | docker, kubectl | 85% |
-| Network | curl, wget | 65-70% |
-
-Overall average: **60-90% token reduction** on common development operations.
-<!-- /rtk-instructions -->
+- Never state or imply a tier above what you have evidence for **in hand**. Written code is IMPLEMENTED,
+  not TESTED. Passing tests are TESTED, not LIVE-VALIDATED. A verify script is not the real runtime.
+- Only the owner can produce LIVE-VALIDATED and PRODUCTION-VALIDATED runs. You cannot. Ask for pasted output.
+- If tests were not run, or failed, say so with the output. If something was skipped, say it was skipped.
+- Status from old notes (October) is UNKNOWN until re-checked.
+- No unmeasured numbers. No "production-ready", "kernel-level", "unblockable", "mathematically safe",
+  "100% private", "never built before", or speed adjectives without measured medians.
