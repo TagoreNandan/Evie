@@ -96,17 +96,13 @@ def test_classifiers_log_no_transcript(captured):
     _assert_no_tokens(output)
 
 
-@pytest.mark.parametrize("utterance", [
-    f"search for {TRANSCRIPT_TOKEN}",
-    f"go to {TRANSCRIPT_TOKEN}.com",
-    f"switch to the {TRANSCRIPT_TOKEN} tab",
-])
-def test_shortcut_layer_logs_no_utterance(captured, utterance):
-    with patch.object(shortcuts, "post_shortcut_event", return_value=True), \
-            patch.object(shortcuts.subprocess, "run", side_effect=OSError(f"open failed for {TRANSCRIPT_TOKEN}")):
-        shortcuts.try_handle_shortcut(utterance)
+def test_shortcut_layer_logs_no_utterance(captured):
+    with patch.object(shortcuts, "post_shortcut_event", return_value=True):
+        result = shortcuts.try_handle_shortcut(f"keep scrolling down {TRANSCRIPT_TOKEN}")
 
-    _assert_no_tokens(captured())
+    output = captured()
+    assert result is not None and "SHORTCUT_EXECUTED" in output        # the logging path really ran
+    _assert_no_tokens(output)
 
 
 def test_socket_command_handler_logs_no_transcript(captured, monkeypatch):

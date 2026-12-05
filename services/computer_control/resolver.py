@@ -349,13 +349,6 @@ def resolve(observation: Observation, spec: TargetSpec, utterance: Optional[str]
             scope_expansion_required=True
         )
 
-    # Invoke vision-based fallback layer before returning NO_MATCH / CONTROL_NOT_FOUND
-    from services.computer_control.vision_fallback import resolve_vision_fallback
-    target_desc = utterance or spec.label or spec.identifier or "control"
-    v_target = resolve_vision_fallback(observation, target_desc)
-    if v_target is not None:
-        return ResolutionOutcome(kind="RESOLVED", reason="SEMANTIC", target=v_target)
-
     return ResolutionOutcome(kind="BLOCKED", reason="NO_MATCH")
 
 
@@ -524,12 +517,6 @@ def resolve_semantic(observation: SystemObservation, spec: SemanticTargetSpec) -
             continuation_available=True,
             scope_expansion_required=True
         )
-
-    # Invoke vision-based fallback layer before returning TARGET_NOT_FOUND / CONTROL_NOT_FOUND
-    from services.computer_control.vision_fallback import resolve_vision_fallback
-    v_target = resolve_vision_fallback(None, spec.label or spec.identifier or "control")
-    if v_target is not None:
-        return ResolutionOutcome(kind="RESOLVED", reason="SEMANTIC", target=v_target)
 
     return ResolutionOutcome(kind="ASK", reason="TARGET_NOT_FOUND")
 

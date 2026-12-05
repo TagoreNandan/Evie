@@ -184,5 +184,21 @@ class TestShortcutExecutionAndPipeline(unittest.TestCase):
         mock_post.assert_called_once()
 
 
+class TestNoAppSpecificMacros(unittest.TestCase):
+    """Hard rule 1: the web-search, site-navigation and browser tab-search macros were removed."""
+
+    @patch("services.shortcuts.post_shortcut_event")
+    def test_removed_macros_fall_through_untouched(self, mock_post):
+        for utterance in ("search for weather", "google cats", "go to youtube", "open github.com",
+                          "visit wikipedia", "switch to the gmail tab"):
+            self.assertIsNone(try_handle_shortcut(utterance), utterance)
+        mock_post.assert_not_called()
+
+    def test_shortcut_layer_cannot_launch_processes(self):
+        import services.shortcuts as shortcuts
+        self.assertFalse(hasattr(shortcuts, "subprocess"))
+        self.assertFalse(hasattr(shortcuts, "URL_ALIASES"))
+
+
 if __name__ == "__main__":
     unittest.main()

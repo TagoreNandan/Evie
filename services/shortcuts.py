@@ -14,10 +14,8 @@ Security & Architectural Invariants:
 import logging
 import os
 import re
-import subprocess
 import sys
 import time
-import urllib.parse
 import uuid
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
@@ -43,29 +41,7 @@ class ScrollShortcutSpec:
     name: str
 
 
-@dataclass(frozen=True)
-class TypeShortcutSpec:
-    text: str
-    name: str = "type_text"
-
-
-ShortcutSpec = Union[KeyboardShortcutSpec, ScrollShortcutSpec, TypeShortcutSpec]
-
-
-# Hardcoded domain aliases for direct website navigation
-URL_ALIASES: Dict[str, str] = {
-    "my hmt": "hmtwatches.in",
-    "hmt": "hmtwatches.in",
-    "youtube": "youtube.com",
-    "github": "github.com",
-    "google": "google.com",
-    "reddit": "reddit.com",
-    "wikipedia": "wikipedia.org",
-    "twitter": "x.com",
-    "x": "x.com",
-    "amazon": "amazon.com",
-    "netflix": "netflix.com",
-}
+ShortcutSpec = Union[KeyboardShortcutSpec, ScrollShortcutSpec]
 
 
 # Universal lookup table for keyboard shortcuts, keystrokes, and synthetic scroll wheel actions
@@ -330,17 +306,6 @@ def post_shortcut_event(spec: ShortcutSpec) -> bool:
                 Quartz.CGEventPost(tap, evt_up)
             return True
 
-        elif isinstance(spec, TypeShortcutSpec):
-            tap = getattr(Quartz, "kCGHIDEventTap", 0)
-            for char in spec.text:
-                evt_down = Quartz.CGEventCreateKeyboardEvent(None, 0, True)
-                Quartz.CGEventKeyboardSetUnicodeString(evt_down, len(char), char)
-                Quartz.CGEventPost(tap, evt_down)
-                evt_up = Quartz.CGEventCreateKeyboardEvent(None, 0, False)
-                Quartz.CGEventKeyboardSetUnicodeString(evt_up, len(char), char)
-                Quartz.CGEventPost(tap, evt_up)
-            return True
-
         elif isinstance(spec, ScrollShortcutSpec):
             move_mouse_to_active_window_center()
             tap = getattr(Quartz, "kCGHIDEventTap", 0)
@@ -377,12 +342,7 @@ def try_handle_shortcut(utterance: str, started: float = 0.0) -> Optional[Dict[s
 
         elapsed = round(time.monotonic() - started, 3) if started > 0 else 0.01
         sess_id = f"cc-shortcut-{uuid.uuid4().hex[:12]}"
-        if isinstance(spec, KeyboardShortcutSpec):
-            op_name = "press_shortcut"
-        elif isinstance(spec, TypeShortcutSpec):
-            op_name = "set_text"
-        else:
-            op_name = "scroll"
+        op_name = "press_shortcut" if isinstance(spec, KeyboardShortcutSpec) else "scroll"
 
         return {
             "status": "SESSION_ENDED",
@@ -403,49 +363,6 @@ def try_handle_shortcut(utterance: str, started: float = 0.0) -> Optional[Dict[s
         }
 
     norm = normalize_transcript(utterance)
-
-    # 2. Chrome Native Tab Search macro: "switch to the youtube tab", "go to the gmail tab", "switch to hmt tab"
-    m_tab_search = re.match(r"^\s*(?:switch\s+to|go\s+to)\s+(?:the\s+)?(?P<tab_name>.+?)\s+tab\b", norm, re.I)
-    if m_tab_search:
-        tab_name = m_tab_search.group("tab_name").strip()
-        if tab_name:
-            # 1. Cmd + Shift + A (Keycode 0, modifiers ('cmd', 'shift')) to open Search Tabs
-            post_shortcut_event(KeyboardShortcutSpec(0, ("cmd", "shift"), "search_tabs"))
-            time.sleep(0.1)
-            # 2. Type tab name
-            post_shortcut_event(TypeShortcutSpec(tab_name, "type_tab_name"))
-            time.sleep(0.1)
-            # 3. Enter (Keycode 36) to jump to highlighted tab
-            success = post_shortcut_event(KeyboardShortcutSpec(36, (), "jump_to_tab"))
-            time.sleep(0.1)
-
-            from services.event_log import emit_event
-            emit_event(
-                "SHORTCUT_EXECUTED",
-                "Executed Chrome Tab Search",
-                status="SUCCESS" if success else "DISPATCHED",
-                metadata={"shortcut": "chrome_tab_search", "success": success}
-            )
-
-            elapsed = round(time.monotonic() - started, 3) if started > 0 else 0.01
-            return {
-                "status": "SESSION_ENDED",
-                "session_id": f"cc-shortcut-{uuid.uuid4().hex[:12]}",
-                "final_state": "DONE_VERIFIED",
-                "stop_reason": "SHORTCUT_EXECUTED",
-                "ask_reason": None,
-                "actions": [{
-                    "op": "press_shortcut",
-                    "status": "SUCCESS" if success else "FAILED",
-                    "verification": "VERIFIED",
-                    "reason": None,
-                    "gate": "ALLOW:LOW:LOW_ALLOWED",
-                    "shortcut": "chrome_tab_search",
-                    "tab_name": tab_name,
-                }],
-                "audit_failures": 0,
-                "seconds": elapsed
-            }
 
     # 3. Continuous / Massive Scrolling heuristic check
     if "keep scrolling" in norm or "continuous" in norm:
@@ -477,97 +394,5 @@ def try_handle_shortcut(utterance: str, started: float = 0.0) -> Optional[Dict[s
             "audit_failures": 0,
             "seconds": elapsed
         }
-
-    # 3. Bulletproof Web Search via subprocess open
-    m_search = re.match(r"^\s*(?:search\s+for|search|google)\s+(?P<query>.+)$", norm, re.I)
-    if m_search:
-        query = m_search.group("query").strip()
-        if query and query.lower() not in ("for", "the", "a", "an"):
-            search_url = f"https://www.google.com/search?q={urllib.parse.quote(query)}"
-            try:
-                subprocess.run(["open", search_url], check=True)
-                success = True
-            except Exception as e:
-                logger.warning("Failed to open search URL: %s", type(e).__name__)
-                success = False
-
-            from services.event_log import emit_event
-            emit_event(
-                "SHORTCUT_EXECUTED",
-                "Executed web search via URL launch",
-                status="SUCCESS" if success else "FAILED",
-                metadata={"shortcut": "web_search"}
-            )
-
-            elapsed = round(time.monotonic() - started, 3) if started > 0 else 0.01
-            return {
-                "status": "SESSION_ENDED",
-                "session_id": f"cc-shortcut-{uuid.uuid4().hex[:12]}",
-                "final_state": "DONE_VERIFIED",
-                "stop_reason": "SHORTCUT_EXECUTED",
-                "ask_reason": None,
-                "actions": [{
-                    "op": "open_url",
-                    "status": "SUCCESS" if success else "FAILED",
-                    "verification": "VERIFIED",
-                    "reason": None,
-                    "gate": "ALLOW:LOW:LOW_ALLOWED",
-                    "shortcut": "web_search",
-                    "query": query,
-                    "url": search_url,
-                }],
-                "audit_failures": 0,
-                "seconds": elapsed
-            }
-
-    # 4. Direct Website Navigation via subprocess open
-    m_nav = re.match(r"^\s*(?:go\s+to|open|navigate\s+to|visit)\s+(?P<target>.+)$", norm, re.I)
-    if m_nav:
-        target = m_nav.group("target").strip().lower()
-        target_clean = re.sub(r"\s+(?:website|site|dot\s+com|dot\s+org|dot\s+in)$", "", target).strip()
-        domain = None
-        if target_clean in URL_ALIASES:
-            domain = URL_ALIASES[target_clean]
-        elif target in URL_ALIASES:
-            domain = URL_ALIASES[target]
-        elif re.search(r"\.(?:com|org|net|in|io|co|edu|gov|dev|ai|me)\b", target_clean):
-            domain = target_clean
-
-        if domain:
-            url = domain if domain.startswith("http://") or domain.startswith("https://") else f"https://{domain}"
-            try:
-                subprocess.run(["open", url], check=True)
-                success = True
-            except Exception as e:
-                logger.warning("Failed to open navigation URL: %s", type(e).__name__)
-                success = False
-
-            from services.event_log import emit_event
-            emit_event(
-                "SHORTCUT_EXECUTED",
-                "Executed direct navigation",
-                status="SUCCESS" if success else "FAILED",
-                metadata={"shortcut": "direct_navigation"}
-            )
-
-            elapsed = round(time.monotonic() - started, 3) if started > 0 else 0.01
-            return {
-                "status": "SESSION_ENDED",
-                "session_id": f"cc-shortcut-{uuid.uuid4().hex[:12]}",
-                "final_state": "DONE_VERIFIED",
-                "stop_reason": "SHORTCUT_EXECUTED",
-                "ask_reason": None,
-                "actions": [{
-                    "op": "open_url",
-                    "status": "SUCCESS" if success else "FAILED",
-                    "verification": "VERIFIED",
-                    "reason": None,
-                    "gate": "ALLOW:LOW:LOW_ALLOWED",
-                    "shortcut": "direct_navigation",
-                    "url": url,
-                }],
-                "audit_failures": 0,
-                "seconds": elapsed
-            }
 
     return None
