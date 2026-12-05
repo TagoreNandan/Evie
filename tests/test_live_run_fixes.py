@@ -73,9 +73,8 @@ def test_validated_keys_become_press_key_on_the_focused_text_field(utterance, ke
     assert checked.ok and isinstance(checked.decision, ValidatedAction)
 
 
-@pytest.mark.parametrize("utterance", ["press space", "press enter", "hit the return key", "go to next line",
-                                       "go to the next line", "new line", "tab", "escape", "backspace",
-                                       "press up arrow", "press delete"])
+@pytest.mark.parametrize("utterance", ["backspace", "press backspace", "press up arrow", "down arrow",
+                                       "press delete"])          # still refused after ruling #16
 def test_unvalidated_keys_are_refused_and_audited(utterance):
     _, rule, d = _decide(utterance)
     assert (rule, d["status"], d["reason"]) == ("key", "BLOCKED", "KEY_NOT_VALIDATED")
@@ -225,3 +224,84 @@ def test_a_gate_refused_quit_records_the_named_app_and_the_candidate_count():
     assert row.gate_decision == "DECISION:BLOCKED:HIGH:RESTRICTED_APP" and row.op == "quit_app"
     assert row.target_summary["app_bundle_id"] == TERMINAL.bundle_id          # the refused app, not the observed one
     assert row.candidate_count == len(seen[-1].targets) > 0 and row.obs_id == seen[-1].obs_id
+
+
+# --- 16. SPACE, RETURN, TAB, ESCAPE: focused text area only, gated, verified by their own effect, audited ---
+
+from cc_fixtures import window                                                          # noqa: E402
+from services.computer_control.models import ActionStatus as A, PressKeyArgs           # noqa: E402
+from services.computer_control.orchestrator import ActionIntent, Plan, TargetSelector  # noqa: E402
+from test_computer_control_press_key import _gate, _press, _setup                       # noqa: E402
+
+NEW_KEYS = {"press space": "SPACE", "press the space bar": "SPACE", "press enter": "RETURN",
+            "hit the return key": "RETURN", "new line": "RETURN", "go to the next line": "RETURN",
+            "press tab": "TAB", "tab": "TAB", "press escape": "ESCAPE", "escape": "ESCAPE"}
+
+
+@pytest.mark.parametrize("utterance, key", NEW_KEYS.items())
+def test_new_keys_become_press_key_on_the_focused_text_area(utterance, key):
+    obs = observation()
+    _, rule, d = _decide(utterance, obs)
+    assert (rule, d["op"], d["args"]) == ("key", "press_key", {"key": key})
+    assert obs.targets[d["target_index"]].role == "AXTextArea" and obs.targets[d["target_index"]].focused
+    assert validate_decision(d, utterance=utterance, observation=obs).ok
+
+
+def test_a_key_needs_a_focused_text_area():
+    unfocused = observation([dict(TEXT_AREA, focused=False)])
+    assert _decide("press enter", unfocused)[2]["status"] != "ACTION"                  # nothing focused: no key
+    assert _gate({"focused": False}, key="RETURN").reason == "TEXT_AREA_NOT_FOCUSED"
+    assert _gate(key="RETURN").reason == "LOW_ALLOWED"
+    assert _gate({"role": "AXButton", "label": "OK"}, key="SPACE").reason == "TARGET_CLASS_NOT_VALIDATED"
+
+
+@pytest.mark.parametrize("key, char", [("SPACE", " "), ("RETURN", "\n"), ("TAB", "\t")])
+def test_inserting_keys_are_verified_by_exactly_one_character_at_the_caret(key, char):
+    backend, clock, cache = _setup(textedit(), caret=3)
+    before = backend.app.attrs["AXFocusedUIElement"].text
+    r, _ = _press(backend, clock, cache, key)
+    assert (r.status, r.verification.value, r.mechanism) == (A.SUCCESS, "VERIFIED", "cg.post_to_pid_key")
+    assert backend.app.attrs["AXFocusedUIElement"].text == before[:3] + char + before[3:]
+    assert r.evidence["exact_text"] is True and r.evidence["range_after"] == "4,0"
+    assert backend.posted == [(TEXTEDIT.pid, key)]
+
+
+@pytest.mark.parametrize("kw", [{"insert": "x"}, {"deliver": False}])
+def test_a_wrong_or_missing_character_is_never_success(kw):
+    backend, clock, cache = _setup(textedit(), caret=3, **kw)
+    r, _ = _press(backend, clock, cache, "RETURN")
+    assert r.status is not A.SUCCESS and r.verification.value != "VERIFIED" and len(backend.posted) == 1
+
+
+def test_escape_is_posted_once_and_never_claimed_verified():
+    backend, clock, cache = _setup(textedit(), caret=3)
+    r, _ = _press(backend, clock, cache, "ESCAPE")
+    assert r.status is A.NOT_VERIFIABLE and r.reason == "NO_OBSERVABLE_KEY_EFFECT"
+    assert backend.posted == [(TEXTEDIT.pid, "ESCAPE")]
+
+
+def test_a_key_never_replaces_a_selection():
+    backend, clock, cache = _setup(textedit())
+    backend.app.attrs["AXFocusedUIElement"].sel = (0, 2)
+    r, _ = _press(backend, clock, cache, "SPACE")
+    assert (r.status, r.reason) == (A.BLOCKED, "SELECTION_NOT_EMPTY") and backend.posted == []
+
+
+def test_delete_and_backspace_stay_refused_everywhere():
+    from pydantic import ValidationError
+    for key in ("DELETE", "BACKSPACE"):
+        with pytest.raises(ValidationError):
+            PressKeyArgs(key=key)
+    assert _decide("press delete")[2]["reason"] == "KEY_NOT_VALIDATED"
+    assert _decide("backspace")[2]["reason"] == "KEY_NOT_VALIDATED"
+
+
+def test_a_return_key_action_is_audited_with_its_key():
+    plan = Plan(utterance="press enter", final_observe_bundle=TEXTEDIT.bundle_id, intents=(ActionIntent(
+        op=Op.PRESS_KEY, observe_bundle=TEXTEDIT.bundle_id, target=TargetSelector(role="AXTextArea"),
+        args={"key": "RETURN"}),))
+    world, log = World(), MemLog()
+    s = new_session("press enter", world, clock=FakeClock())
+    world.clock = world.clock or FakeClock()
+    Orchestrator(s, world.observe, world.act, step_log=log).run(plan)
+    assert log.rows[0].op == "press_key" and log.rows[0].target_summary["key"] == "RETURN"

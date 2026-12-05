@@ -614,7 +614,9 @@ class ScrollArgs(_Strict):
     amount: float = Field(0.25, gt=0, le=0.25)   # fraction of the scroll range (validated bound)
 
 
-PressKeyName = Literal["RIGHT_ARROW", "LEFT_ARROW"]          # Step 15C: the ONLY keys; no modifiers, no text
+# Step 15C arrows + DECISIONS.md #16 (SPACE, RETURN, TAB, ESCAPE). The ONLY keys: no modifiers, no text, no
+# DELETE/BACKSPACE (destructive). Each key goes only to the focused text area and is verified by its own effect.
+PressKeyName = Literal["RIGHT_ARROW", "LEFT_ARROW", "SPACE", "RETURN", "TAB", "ESCAPE"]
 
 
 class PressKeyArgs(_Strict):

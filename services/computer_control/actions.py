@@ -169,9 +169,9 @@ ACTION_DEFINITIONS: Dict[Op, ActionDefinition] = {d.op: d for d in (
         evidence="Native scroll area scroll bar value change"),
     ActionDefinition(
         Op.PRESS_KEY, PressKeyArgs, Phase.CC_1A, Validation.VALIDATED,
-        "cg.post_to_pid_arrow", "caret", RiskLevel.LOW, requires_target=True,
+        "cg.post_to_pid_key", "caret", RiskLevel.LOW, requires_target=True,
         validated_targets=frozenset({TEXT_AREA}),
-        evidence="Arrow keys caret navigation"),
+        evidence="Arrow keys caret navigation (Step 15C); space/return/tab insert one character, escape (#16)"),
     ActionDefinition(
         Op.CLOSE_WINDOW, CloseWindowArgs, Phase.CC_2, Validation.VALIDATED,
         "ax.close_window", "window_closed", RiskLevel.LOW, requires_target=False,

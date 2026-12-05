@@ -23,7 +23,7 @@ ASK / BLOCKED / STOP never reach the resolver, gate or worker; DONE is a claim t
 Both loops share one execution helper, so there is still exactly one worker call site.
 """
 
-from typing import Any, Callable, Dict, FrozenSet, List, Literal, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Literal, Optional, Tuple, get_args
 
 from pydantic import Field, model_validator
 
@@ -40,6 +40,7 @@ from services.computer_control.models import (
     ActionStatus,
     Observation,
     Op,
+    PressKeyName,
     _Strict,
 )
 from services.computer_control.observer import ObserveResult
@@ -254,7 +255,7 @@ class Orchestrator:
                 app = AppIdentity(bundle_id=args["bundle_id"], pid=0)
             except Exception:
                 app = obs.app
-        key = args.get("key") if op == Op.PRESS_KEY.value and args.get("key") in ("RIGHT_ARROW", "LEFT_ARROW") \
+        key = args.get("key") if op == Op.PRESS_KEY.value and args.get("key") in get_args(PressKeyName) \
             else None
         reason = s.stop_reason if s.is_terminal else (s.history[-1].reason if s.history else None)
         self._audit(lambda n: record_for_decision(s.session_id, n, self._source, op, target, app, s.state.value,

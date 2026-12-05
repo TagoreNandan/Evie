@@ -12,7 +12,7 @@ that mutates UI, and only through eight fixed calls (the scope guard pins them):
   AXUIElementPerformAction(alignment_segment, "AXPress")
   NSRunningApplication.activateWithOptions_(AllWindows | IgnoringOtherApps)   - ALREADY-RUNNING apps only
 plus ONE bounded keyboard mechanism (Step 15C, press_key):
-  CGEventPostToPid(<frontmost target pid>, key-down/key-up of ARROW_KEYCODES[key])  - RIGHT/LEFT arrow only
+  CGEventPostToPid(<frontmost target pid>, key-down/key-up of KEY_KEYCODES[key])  - the closed PressKeyName set only
 None of these launches or quits an app or sends mouse events or text; the one activation call is the
 mechanism validated in Phase 0b (EVIDENCE.md 1) and never starts a process. Which element each
 may target is decided by executor.py (validated classes only) after the gate.
@@ -32,7 +32,8 @@ from services.computer_control.models import ActionRequest, ActionResult, Action
 from services.computer_control.observer import DEFAULT_LIMITS, ObserveResult, observe_app_with_handles, read_identity
 
 MAX_TEXT_CHARS = 200_000
-ARROW_KEYCODES = {"RIGHT_ARROW": 124, "LEFT_ARROW": 123}   # kVK_RightArrow / kVK_LeftArrow; nothing else
+KEY_KEYCODES = {"RIGHT_ARROW": 124, "LEFT_ARROW": 123,      # kVK_RightArrow / kVK_LeftArrow (Step 15C)
+                "SPACE": 49, "RETURN": 36, "TAB": 48, "ESCAPE": 53}   # kVK_Space/Return/Tab/Escape (#16); nothing else
 # nspasteboard.org markers used by password managers for secrets: such items are never read or pasted
 CONCEALED_PASTEBOARD_TYPES = frozenset({"org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType",
                                         "com.agilebits.onepassword"})
@@ -221,9 +222,9 @@ class PyObjCActionBackend(PyObjCAXBackend):
     def set_scroll_value(self, bar: Any, value: float) -> int:
         return int(self.ax.AXUIElementSetAttributeValue(bar, "AXValue", float(value)))
 
-    def post_arrow_key(self, pid: int, key: str) -> int:
-        """press_key: exactly one key-down and one key-up of ONE arrow key to ONE pid; no flags, no text."""
-        code = ARROW_KEYCODES[key]                                 # KeyError for anything else
+    def post_key(self, pid: int, key: str) -> int:
+        """press_key: exactly one key-down and one key-up of ONE closed-set key to ONE pid; no flags, no text."""
+        code = KEY_KEYCODES[key]                                   # KeyError for anything else
         for key_down in (True, False):
             event = self.quartz.CGEventCreateKeyboardEvent(None, code, key_down)
             self.quartz.CGEventPostToPid(pid, event)

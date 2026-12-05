@@ -141,6 +141,8 @@ which code and tests it changed. Tests are changed only by a ruling here, never 
   destructive verb.
 - **Effect:** "press enter", "press space" and "new line" now fail honestly (audited, nothing posted) where they
   previously either missed (rows 913, 918-920) or bypassed the gate.
+- **Superseded in part by #16:** SPACE, RETURN, TAB and ESCAPE are now enabled; DELETE, BACKSPACE and UP/DOWN
+  arrows are still refused with `KEY_NOT_VALIDATED`.
 - **Tests:** `test_live_run_fixes.py` section 10.
 
 ### 11. "Close the window/document" closes the window; unknown apps get suggestions
@@ -185,3 +187,28 @@ which code and tests it changed. Tests are changed only by a ruling here, never 
 - **Ruling:** the router no longer trims its pre-observation to the first 40 candidates. The chooser always used a
   fresh observation (cap 150), so the filter only distorted the logged count and mutated a frozen model.
 - **Tests:** `test_live_run_fixes.py` section 15.
+
+### 16. SPACE, RETURN, TAB and ESCAPE join press_key; DELETE and BACKSPACE stay refused
+
+- **Ruling:** `PressKeyName` is widened from the two Step 15C arrows to RIGHT_ARROW, LEFT_ARROW, SPACE, RETURN, TAB,
+  ESCAPE. Each key goes only to the focused text area (`press_key` stays limited to `AXTextArea`, the gate still
+  requires the target to be focused, in the main window or a focused sheet, inside the allowed apps), runs through
+  the gate and the signed worker, and is audited with its key. DELETE and BACKSPACE stay refused
+  (`KEY_NOT_VALIDATED` in the grammar, rejected by `PressKeyArgs`); so do UP/DOWN arrows.
+- **Verification, per key:** arrows as before (caret moves exactly one place, text unchanged). SPACE, RETURN and TAB
+  are VERIFIED only when the text equals the old text with exactly that character (" ", "\n", "\t") inserted at
+  the caret and the caret just after it; a wrong, missing or extra character is never SUCCESS. ESCAPE has no
+  observable text effect, so it is posted once and reported NOT_VERIFIABLE (`NO_OBSERVABLE_KEY_EFFECT`), never
+  VERIFIED. Every key requires an empty selection (`SELECTION_NOT_EMPTY`), so a key never silently replaces text.
+- **Mechanism:** the pinned keyboard surface is unchanged in shape (one key-down and one key-up via
+  `CGEventPostToPid` to one pid, no flags, no text); only its closed literal grew. Renamed to say what it is:
+  `post_arrow_key` -> `post_key`, `ARROW_KEYCODES` -> `KEY_KEYCODES` (adds kVK_Space 49, kVK_Return 36, kVK_Tab 48,
+  kVK_Escape 53), mechanism `cg.post_to_pid_arrow` -> `cg.post_to_pid_key`.
+- **Tests changed by this ruling (renames and the widened set only):** `test_computer_control_scope.py` keyboard pins
+  (function name, six-entry literal, PressKeyName set); `test_computer_control_press_key.py` (accepted/rejected
+  key lists, the unsupported-key example now DELETE, fake `post_key` inserts the typed character, mechanism name,
+  backend keycode table); `test_live_run_fixes.py` section 10 (refused list is now delete/backspace/up/down).
+- **New tests:** `test_live_run_fixes.py` section 16 (grammar, focused-only, gate, exact-character verification,
+  wrong/missing character, ESCAPE not verifiable, no selection replacement, DELETE/BACKSPACE refused, audit key);
+  19 of its 20 tests fail on the previous code.
+- **Status:** TESTED. Not LIVE-VALIDATED until each key is run on the Mac through the signed app.

@@ -244,7 +244,8 @@ def test_hardening_is_a_separate_pure_layer_not_the_gate():
 
 # --- Step 15C: the ONE pinned keyboard mechanism (replaces the former blanket "CGEvent" ban) ---
 
-ARROW_KEYCODES_EXPECTED = {"RIGHT_ARROW": 124, "LEFT_ARROW": 123}
+KEY_KEYCODES_EXPECTED = {"RIGHT_ARROW": 124, "LEFT_ARROW": 123,            # Step 15C
+                         "SPACE": 49, "RETURN": 36, "TAB": 48, "ESCAPE": 53}   # DECISIONS.md #16
 PINNED_KEYBOARD_CALLS = {"CGEventCreateKeyboardEvent", "CGEventPostToPid", "CGEventSetFlags", "CGEventCreateMouseEvent"}
 
 
@@ -264,18 +265,18 @@ def test_cgevent_appears_only_in_the_pinned_press_key_mechanism():
             assert not found, f"{stem}.py references {found}"
 
 
-def test_pinned_keyboard_calls_live_only_in_post_arrow_key_with_the_two_keycodes():
+def test_pinned_keyboard_calls_live_only_in_post_key_with_the_closed_keycodes():
     tree = _tree(MUTATING)
-    funcs = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "post_arrow_key"]
+    funcs = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "post_key"]
     assert len(funcs) == 1
     inside = [name for _, name in _cg_names(funcs[0])]
     assert set(inside) == {"CGEventCreateKeyboardEvent", "CGEventPostToPid"}
-    # the keycode comes only from the closed two-entry literal, via ARROW_KEYCODES[key]
+    # the keycode comes only from the closed six-entry literal, via KEY_KEYCODES[key]
     assigns = [n for n in ast.walk(tree) if isinstance(n, ast.Assign)
-               and any(isinstance(t, ast.Name) and t.id == "ARROW_KEYCODES" for t in n.targets)]
-    assert len(assigns) == 1 and ast.literal_eval(assigns[0].value) == ARROW_KEYCODES_EXPECTED
+               and any(isinstance(t, ast.Name) and t.id == "KEY_KEYCODES" for t in n.targets)]
+    assert len(assigns) == 1 and ast.literal_eval(assigns[0].value) == KEY_KEYCODES_EXPECTED
     src = ast.unparse(funcs[0])
-    assert "code = ARROW_KEYCODES[key]" in src
+    assert "code = KEY_KEYCODES[key]" in src
     create = [n for n in ast.walk(funcs[0]) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
               and n.func.attr == "CGEventCreateKeyboardEvent"][0]
     assert ast.unparse(create.args[0]) == "None" and ast.unparse(create.args[1]) == "code" and len(create.args) == 3
@@ -285,4 +286,4 @@ def test_pinned_keyboard_calls_live_only_in_post_arrow_key_with_the_two_keycodes
 def test_press_key_is_the_only_new_keyboard_capability():
     from services.computer_control.models import PressKeyArgs
     assert set(PressKeyArgs.model_fields) == {"key"}
-    assert set(PressKeyArgs.model_fields["key"].annotation.__args__) == {"RIGHT_ARROW", "LEFT_ARROW"}
+    assert set(PressKeyArgs.model_fields["key"].annotation.__args__) == set(KEY_KEYCODES_EXPECTED)   # #16

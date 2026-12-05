@@ -67,7 +67,7 @@ def target_summary(target: Optional[ObservedTarget], app: Optional[AppIdentity],
         summary.update(role=target.role, subrole=target.subrole, label=safe_label(target),
                        secure=target.is_secure or None)
     if key is not None:
-        summary["key"] = key                                    # closed enum (RIGHT_ARROW / LEFT_ARROW) only
+        summary["key"] = key                                    # closed enum (PressKeyName) only
     return {k: v for k, v in summary.items() if v is not None}
 
 

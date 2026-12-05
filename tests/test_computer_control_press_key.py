@@ -29,13 +29,13 @@ SCOPE = frozenset({TEXTEDIT.bundle_id})
 
 # --- 1. action / schema ---
 
-@pytest.mark.parametrize("key", ["RIGHT_ARROW", "LEFT_ARROW"])
+@pytest.mark.parametrize("key", ["RIGHT_ARROW", "LEFT_ARROW", "SPACE", "RETURN", "TAB", "ESCAPE"])   # DECISIONS #16
 def test_supported_keys_are_accepted(key):
     assert PressKeyArgs(key=key).key == key
 
 
 @pytest.mark.parametrize("bad", [
-    {"key": "RETURN"}, {"key": "ESCAPE"}, {"key": "TAB"}, {"key": "DELETE"}, {"key": "UP_ARROW"}, {"key": "a"},
+    {"key": "DELETE"}, {"key": "BACKSPACE"}, {"key": "UP_ARROW"}, {"key": "DOWN_ARROW"}, {"key": "a"},   # #16
     {"key": "right_arrow"}, {"key": 124}, {"keycode": 124}, {"key": "RIGHT_ARROW", "modifiers": ["cmd"]},
     {"key": "RIGHT_ARROW", "flags": 1048576}, {"key": "cmd+q"}, {"key": "RIGHT_ARROW", "text": "x"}, {},
 ])
@@ -56,7 +56,7 @@ def test_chooser_decision_with_an_unsupported_key_is_rejected():
     ok = validate_decision({"status": "ACTION", "op": "press_key", "target_index": 0, "obs_id": "o1",
                             "args": {"key": "RIGHT_ARROW"}}, utterance="move right", observation=obs)
     bad = validate_decision({"status": "ACTION", "op": "press_key", "target_index": 0, "obs_id": "o1",
-                             "args": {"key": "RETURN"}}, utterance="press return", observation=obs)
+                             "args": {"key": "DELETE"}}, utterance="press delete", observation=obs)   # #16
     assert ok.ok and not bad.ok and bad.error.startswith("ARGS")
 
 
@@ -90,9 +90,11 @@ def test_gate_blocks():
 # --- 3. executor (fake live backend, mocked posting) ---
 
 class KeyLive(FakeLive):
-    def __init__(self, app, pid=TEXTEDIT.pid, active=True, deliver=True, move=None, change_text=False, **kw):
+    def __init__(self, app, pid=TEXTEDIT.pid, active=True, deliver=True, move=None, change_text=False, insert=None,
+                 **kw):
         super().__init__(app, **kw)
         self.pid, self.active, self.deliver, self.move, self.change_text = pid, active, deliver, move, change_text
+        self.insert = insert                                       # override the inserted character (wrong key)
         self.posted = []
 
     def running_pid(self, bundle_id):
@@ -104,11 +106,16 @@ class KeyLive(FakeLive):
     def app_reports_frontmost(self, pid):
         return self.active
 
-    def post_arrow_key(self, pid, key):
+    def post_key(self, pid, key):
         self.posted.append((pid, key))
         self.mutations.append(f"key:{key}")
         el = self.app.attrs["AXFocusedUIElement"]
-        if self.deliver:
+        typed = {"SPACE": " ", "RETURN": "\n", "TAB": "\t"}.get(key)
+        if self.deliver and typed is not None:                 # #16: an inserting key types one character
+            loc = el.sel[0]
+            el.text = el.text[:loc] + (self.insert if self.insert is not None else typed) + el.text[loc:]
+            el.sel = (loc + 1, 0)
+        elif self.deliver and key in ("RIGHT_ARROW", "LEFT_ARROW"):
             delta = self.move if self.move is not None else {"RIGHT_ARROW": 1, "LEFT_ARROW": -1}[key]
             el.sel = (el.sel[0] + delta, 0)
         if self.change_text:
@@ -139,7 +146,7 @@ def _press(backend, clock, cache, key, frontmost=FRONT_TE):
 def test_right_then_left_move_exactly_and_restore():
     backend, clock, cache = _setup(textedit())
     r1, cache2 = _press(backend, clock, cache, "RIGHT_ARROW")
-    assert r1.status is A.SUCCESS and r1.verification is V.VERIFIED and r1.mechanism == "cg.post_to_pid_arrow"
+    assert r1.status is A.SUCCESS and r1.verification is V.VERIFIED and r1.mechanism == "cg.post_to_pid_key"
     assert (r1.evidence["range_before"], r1.evidence["range_after"], r1.evidence["text_unchanged"]) == ("0,0", "1,0",
                                                                                                         True)
     r2, _ = _press(backend, clock, cache2, "LEFT_ARROW")
@@ -227,21 +234,22 @@ class MockQuartz:
         self.posted.append((pid, event))
 
 
-@pytest.mark.parametrize("key, code", [("RIGHT_ARROW", 124), ("LEFT_ARROW", 123)])
+@pytest.mark.parametrize("key, code", [("RIGHT_ARROW", 124), ("LEFT_ARROW", 123), ("SPACE", 49), ("RETURN", 36),
+                                       ("TAB", 48), ("ESCAPE", 53)])
 def test_backend_posts_exactly_one_down_and_one_up_to_the_pid(key, code):
     from services.computer_control.macos_actions import PyObjCActionBackend
     b = object.__new__(PyObjCActionBackend)
     b.quartz = MockQuartz()
-    assert b.post_arrow_key(4321, key) == 0
+    assert b.post_key(4321, key) == 0
     assert b.quartz.created == [(None, code, True), (None, code, False)]              # no source, no flags
     assert b.quartz.posted == [(4321, ("event", code, True)), (4321, ("event", code, False))]
 
 
-@pytest.mark.parametrize("key", ["RETURN", "ESCAPE", "UP_ARROW", 124, "cmd+q"])
+@pytest.mark.parametrize("key", ["DELETE", "BACKSPACE", "UP_ARROW", 124, "cmd+q"])          # #16: still refused
 def test_backend_refuses_any_other_key(key):
     from services.computer_control.macos_actions import PyObjCActionBackend
     b = object.__new__(PyObjCActionBackend)
     b.quartz = MockQuartz()
     with pytest.raises(KeyError):
-        b.post_arrow_key(4321, key)
+        b.post_key(4321, key)
     assert b.quartz.created == [] and b.quartz.posted == []

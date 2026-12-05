@@ -88,7 +88,9 @@ LIVE_OPS = frozenset({
     Op.MINIMIZE_WINDOW, Op.SET_SLIDER, Op.INCREMENT, Op.DECREMENT,
     Op.SHOW_CONTEXT_MENU, Op.HOVER_ELEMENT, Op.DRAG_ELEMENT, Op.PRESS_SHORTCUT,
 })
-PRESS_KEY_DELTA = {"RIGHT_ARROW": 1, "LEFT_ARROW": -1}   # the only keys (PressKeyArgs); caret movement expected
+PRESS_KEY_DELTA = {"RIGHT_ARROW": 1, "LEFT_ARROW": -1}   # arrows: the caret moves, the text is unchanged
+PRESS_KEY_TEXT = {"SPACE": " ", "RETURN": "\n", "TAB": "\t"}   # inserting keys: exactly this one character (#16)
+NO_TEXT_EFFECT_KEYS = frozenset({"ESCAPE"})               # nothing observable to verify: never VERIFIED (#16)
 ACTIVATION_VERIFY_MAX_S = 2.0
 LAUNCH_VERIFY_MAX_S = 10.0        # a cold launch (e.g. Photo Booth starting its camera) settles more slowly
 CLIPBOARD_VERIFY_MAX_S = 1.0
@@ -133,8 +135,8 @@ class ActionBackend(Protocol):
     def is_active(self, pid: int) -> Optional[bool]: ...
     def app_reports_frontmost(self, pid: int) -> Optional[bool]: ...
     def activate_running_app(self, pid: int) -> bool: ...            # the validated call; its return is NOT proof
-    # press_key (Step 15C): ONE bounded arrow key, key-down + key-up, to ONE pid; returns 0 once posted
-    def post_arrow_key(self, pid: int, key: str) -> int: ...
+    # press_key (Step 15C, #16): ONE closed-set key, key-down + key-up, to ONE pid; returns 0 once posted
+    def post_key(self, pid: int, key: str) -> int: ...
     def post_copy_keys(self, pid: int) -> int: ...
     def post_paste_keys(self, pid: int) -> int: ...
     def show_context_menu(self, element: Any, pid: int, frame: Any) -> int: ...
@@ -645,17 +647,19 @@ def _press(request, element, window, handles, text, backend, evidence):
 
 def _press_key(request, element, window, handles, text, backend, evidence, *, pid: int):
     key = request.args.key
-    delta = PRESS_KEY_DELTA[key]                                  # KeyError for anything outside the closed set
+    _check(key in PRESS_KEY_DELTA or key in PRESS_KEY_TEXT or key in NO_TEXT_EFFECT_KEYS, ActionStatus.BLOCKED,
+           "KEY_NOT_VALIDATED")                                   # outside the closed set: never posted
     before = backend.text_state(element)
     if before is None:
         raise _Outcome(ActionStatus.BLOCKED, "TEXT_STATE_UNREADABLE")
     original, (location, length) = before
-    _check(length == 0, ActionStatus.BLOCKED, "SELECTION_NOT_EMPTY")
-    _check(0 <= location + delta <= len(original), ActionStatus.BLOCKED, "CARET_AT_LIMIT")
+    _check(length == 0, ActionStatus.BLOCKED, "SELECTION_NOT_EMPTY")   # a key never silently replaces a selection
+    if key in PRESS_KEY_DELTA:
+        _check(0 <= location + PRESS_KEY_DELTA[key] <= len(original), ActionStatus.BLOCKED, "CARET_AT_LIMIT")
     evidence.update(key=key, range_before=f"{location},{length}", chars_before=len(original))
 
     def perform():
-        return backend.post_arrow_key(pid, key)                    # posting is not proof; the caret is
+        return backend.post_key(pid, key)                          # posting is not proof; the text field is
 
     def after():
         return backend.text_state(element)
@@ -664,9 +668,19 @@ def _press_key(request, element, window, handles, text, backend, evidence, *, pi
         if a is None:
             return VerificationResult(status=VerificationStatus.INCONCLUSIVE, reason="TEXT_STATE_UNREADABLE_AFTER")
         evidence.update(range_after=f"{a[1][0]},{a[1][1]}", text_unchanged=a[0] == b[0])
-        return CaretVerifier().verify(b, a, delta)
+        if key in PRESS_KEY_DELTA:
+            return CaretVerifier().verify(b, a, PRESS_KEY_DELTA[key])
+        if key in PRESS_KEY_TEXT:                                 # exactly one character inserted at the caret
+            expected = b[0][:location] + PRESS_KEY_TEXT[key] + b[0][location:]
+            evidence["exact_text"] = a[0] == expected
+            return TextVerifier().verify(
+                TextEvidence(local_text=b[0], char_count=len(b[0]), selection=b[1]),
+                TextEvidence(local_text=a[0], char_count=len(a[0]), selection=a[1]),
+                TextExpectation(local_text=expected, char_delta=1, selection=(location + 1, 0)))
+        return VerificationResult(status=VerificationStatus.INCONCLUSIVE,      # ESCAPE: no effect to prove
+                                  reason="TEXT_CHANGED" if a[0] != b[0] else "NO_OBSERVABLE_KEY_EFFECT")
 
-    return before, perform, after, verify, "cg.post_to_pid_arrow"
+    return before, perform, after, verify, "cg.post_to_pid_key"
 
 
 # --- activate_app: an already-running app, verified by independent frontmost evidence ---
