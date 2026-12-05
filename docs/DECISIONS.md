@@ -251,3 +251,27 @@ which code and tests it changed. Tests are changed only by a ruling here, never 
   it may only propose a control, the user confirms it, and only then does Evie act; it never acts on its own pick.
 - **Consequence (owner ruling):** F7 confirmation (spoken "yes"/"cancel", Enter/Esc as backup) is **required for
   December**, no longer only a nice-to-have, because tier 3 cannot be used without it.
+
+## 2026-12-05: Week 1 task 8 (Swift helper feasibility spikes)
+
+### 19. Helper permissions: hot key needs none, the event tap needs Input Monitoring, grants survive same-cert rebuilds
+
+- **Setup:** `spikes/helper/`, built with `swiftc` only (no Xcode) into a signed accessory app
+  (`EvieHelperSpike.app`, `com.evie-assistant.helper-spike`, same Apple Development certificate as Evie.app),
+  launched with `open` so macOS attributes permissions to the bundle, not to Terminal. Results are from the owner's
+  runs on the Mac (macOS 26.2); the spike's tap mode records event counts only, never keys or positions.
+- **(b) Push-to-talk:** Carbon `RegisterEventHotKey` (Control+Option+E) fires press and release callbacks in the
+  signed accessory helper with **no permissions** (Accessibility and Input Monitoring both off, no prompt), including
+  with **Finder frontmost**. Ruling: push-to-talk uses `RegisterEventHotKey` in the helper; no permission is
+  requested for it.
+- **(a) Instant stop:** a listen-only `CGEventTap` **sees nothing without Input Monitoring** and **catches keyboard
+  and pointer events with it**. Ruling: the helper requires Input Monitoring for the instant stop (TRD 14.7), and
+  Evie must check `CGPreflightListenEventAccess()` at start and refuse to act (fail closed) when it is false. The
+  Accessibility-only case was not reported, so "Accessibility alone suffices" stays unproven and is not relied on.
+- **(c) Rebuild:** the Input Monitoring grant **survived a same-certificate rebuild**: the CDHash changed (to
+  `6b4031c4…`) while the designated requirement (identifier + Apple anchor + certificate CN) was unchanged. Ruling:
+  the helper is always signed with the same identity; ad-hoc signing stays refused by the build scripts.
+- **Open issue:** **one unexplained grant drop** was observed during the runs (a grant that had been on stopped
+  applying, cause not identified). Until it is explained, the helper re-checks its permissions before every session,
+  never assumes a grant from an earlier check, and reports a missing grant to the user instead of acting.
+- **Status:** LIVE-VALIDATED on the owner's Mac for the spike only; not yet built into Evie's helper (week 2).
