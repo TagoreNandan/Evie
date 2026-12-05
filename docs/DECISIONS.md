@@ -232,3 +232,22 @@ which code and tests it changed. Tests are changed only by a ruling here, never 
 - **Where:** `spikes/foundationmodels-chooser/` (`Chooser.swift`, `build.sh`, `export_candidates.py`,
   `cases/`, `run_spike.sh`). Standalone; not part of Evie.app. Exported candidates (`out/`) and the built binary are
   not committed.
+
+### 18. Tier 3 (Apple on-device chooser) kept only with confirm-before-act; gate bar ≥10/12 including all NONE cases
+
+- **Owner decision (2026-12-05):** FoundationModels spike 6/12, ~2.3 s warm; never returns NONE. Tier 3 kept only
+  with confirm-before-act; gate bar is ≥10/12 including all NONE cases.
+- **Spike v2, same day (spike changes only):** candidates limited to controls with AXPress and a label or help
+  (exports predating the `actions` field used the AXPress roles from the AX dumps), instructions rewritten so null is
+  the expected answer, help text included; 8 cases added (4 NONE). Case 9's expectation was corrected (the format
+  popup is labelled "content types popup").
+  - index-only: 10/20 overall, **NONE 0/7**, picks 10/13; original twelve 6/12. Latency median 1,395 ms, p90
+    1,695 ms, first (cold) call 11,755 ms. Estimated ~377 tokens (6 candidates) to ~561 (22 candidates).
+  - with a `clear_match` field decided before the index: identical accuracy (NONE 0/7); the model answered
+    `clear_match: true` even for "open the pod bay doors". Median 1,513 ms, p90 1,615 ms.
+  - what-if, computed offline: a deterministic word-overlap veto on the model's pick gives 15/20, NONE 6/7, original
+    twelve 8/12, and loses "don't save" -> Delete.
+- **Status:** the gate bar is NOT met (6/12 and 0 NONE; best what-if 8/12). Tier 3 is **propose-and-confirm only**:
+  it may only propose a control, the user confirms it, and only then does Evie act; it never acts on its own pick.
+- **Consequence (owner ruling):** F7 confirmation (spoken "yes"/"cancel", Enter/Esc as backup) is **required for
+  December**, no longer only a nice-to-have, because tier 3 cannot be used without it.

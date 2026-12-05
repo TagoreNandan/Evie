@@ -4,7 +4,7 @@ Read-only export of one running app's chooser candidates for the FoundationModel
     cd ~/Desktop/Evie && python3 spikes/foundationmodels-chooser/export_candidates.py com.apple.TextEdit textedit_sheet
 
 Uses Evie's own observer (services.computer_control.macos_ax.observe_request): it observes an already-running app
-and never launches, activates, focuses or presses anything. Writes role, label and AXHelp for the first 60
+and never launches, activates, focuses or presses anything. Writes role, label, AXHelp and AX action names for the first 60
 observer-ranked targets to spikes/foundationmodels-chooser/out/<name>.json. Never writes field values. Prints counts
 only. Needs the terminal app to have Accessibility.
 """
@@ -29,7 +29,7 @@ candidates = []
 for t in obs.targets[:MAX_CANDIDATES]:
     err, help_text = backend.copy(handles.targets[t.index], "AXHelp")
     help_text = " ".join(str(help_text).split())[:200] if err == 0 and help_text else None
-    candidates.append({"role": t.role, "label": t.label, "help": help_text})
+    candidates.append({"role": t.role, "label": t.label, "help": help_text, "actions": list(t.actions)})
 
 out_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
 os.makedirs(out_dir, exist_ok=True)
