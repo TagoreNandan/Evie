@@ -38,6 +38,13 @@ class StepAuditRecord(_Strict):
     tokens_in: Optional[int] = None                            # no model calls in CC-1a
     tokens_out: Optional[int] = None
     cost_usd: Optional[float] = None
+    # Phase E gui_control_steps fields (docs/04_Backend_Schema.md)
+    candidate_count: Optional[int] = Field(None, ge=0)
+    selected_target_index: Optional[int] = Field(None, ge=0)
+    selected_capability: Optional[str] = Field(None, max_length=64)
+    risk_tier: Optional[str] = Field(None, max_length=32)
+    state_changed: Optional[bool] = None
+    obs_id: Optional[str] = Field(None, max_length=64)
 
 
 def safe_label(target: Optional[ObservedTarget]) -> Optional[str]:
@@ -65,28 +72,80 @@ def target_summary(target: Optional[ObservedTarget], app: Optional[AppIdentity],
 
 
 def record_for_result(request: ActionRequest, result: ActionResult, source: DecisionSource, step: int,
-                      app: Optional[AppIdentity]) -> StepAuditRecord:
+                      app: Optional[AppIdentity], obs: Optional[Any] = None) -> StepAuditRecord:
     target = request.target.target if request.target is not None else None
     key = getattr(request.args, "key", None)
     activated = getattr(request.args, "bundle_id", None)
     summary_app = AppIdentity(bundle_id=activated, pid=0) if activated else app
+
+    candidate_count = None
+    if obs is not None:
+        if getattr(obs, "targets", None):
+            candidate_count = len(obs.targets)
+        elif getattr(obs, "nodes", None):
+            candidate_count = len(obs.nodes)
+        else:
+            candidate_count = 0
+
+    selected_target_index = target.index if target is not None else None
+    selected_capability = (target.capabilities[0] if (target is not None and getattr(target, "capabilities", None))
+                           else (target.actions[0] if (target is not None and getattr(target, "actions", None)) else request.op.value))
+    risk_tier = request.gate.risk.value if (request.gate is not None and getattr(request.gate, "risk", None) is not None) else None
+
+    state_changed_val = result.evidence.get("state_changed") if ("state_changed" in result.evidence) else (
+        result.status.value == "SUCCESS" or result.verification.value == "VERIFIED" or
+        bool(result.evidence.get("ui_changed")) or bool(result.evidence.get("control_state_changed"))
+    )
+
     return StepAuditRecord(
         session_id=request.session_id, step=step, op=request.op.value, decision_source=source,
         target_summary=target_summary(target, summary_app, key),
         gate_decision=f"{request.gate.outcome.value}:{request.gate.risk.value}:{request.gate.reason}",
         status=result.status.value, execution=result.execution.value, verification=result.verification.value,
         mechanism=result.mechanism, ax_error=result.ax_error, latency_ms=result.latency_ms,
-        state_layers=sorted(layer.value for layer in result.state_layers))
+        state_layers=sorted(layer.value for layer in result.state_layers),
+        candidate_count=candidate_count,
+        selected_target_index=selected_target_index,
+        selected_capability=selected_capability,
+        risk_tier=risk_tier,
+        state_changed=bool(state_changed_val),
+        obs_id=request.obs_id)
 
 
 def record_for_decision(session_id: str, step: int, source: DecisionSource, op: Optional[str],
                         target: Optional[ObservedTarget], app: Optional[AppIdentity], state: str,
-                        reason: Optional[str], key: Optional[str] = None) -> StepAuditRecord:
+                        reason: Optional[str], key: Optional[str] = None, obs: Optional[Any] = None,
+                        gate: Optional[Any] = None) -> StepAuditRecord:
     """A decision that did not reach the worker: ASK / BLOCKED / DONE / STOP / refused by resolver or gate."""
     status = {"DONE_VERIFIED": "SUCCESS", "DONE_UNVERIFIED": "NOT_VERIFIABLE", "CANCELLED": "CANCELLED",
               "ERROR": "FAILED"}.get(state, "STALE" if reason and "STALE" in reason.upper() else "BLOCKED")
+
+    candidate_count = None
+    if obs is not None:
+        if getattr(obs, "targets", None):
+            candidate_count = len(obs.targets)
+        elif getattr(obs, "nodes", None):
+            candidate_count = len(obs.nodes)
+        else:
+            candidate_count = 0
+
+    selected_target_index = target.index if target is not None else None
+    selected_capability = (target.capabilities[0] if (target is not None and getattr(target, "capabilities", None))
+                           else (target.actions[0] if (target is not None and getattr(target, "actions", None)) else op))
+    risk_tier = gate.risk.value if (gate is not None and getattr(gate, "risk", None) is not None) else None
+    obs_id = obs.obs_id if obs is not None else None
+    gate_dec_str = f"{gate.outcome.value}:{gate.risk.value}:{gate.reason}" if gate is not None \
+        else f"DECISION:{state}:{reason or ''}"[:120]
+
     return StepAuditRecord(
         session_id=session_id, step=step, op=op, decision_source=source,
         target_summary=target_summary(target, app, key),
-        gate_decision=f"DECISION:{state}:{reason or ''}"[:120], status=status, execution="NOT_EXECUTED",
-        verification="NOT_APPLICABLE")
+        gate_decision=gate_dec_str, status=status, execution="NOT_EXECUTED",
+        verification="NOT_APPLICABLE",
+        candidate_count=candidate_count,
+        selected_target_index=selected_target_index,
+        selected_capability=selected_capability,
+        risk_tier=risk_tier,
+        state_changed=False,
+        obs_id=obs_id)
+

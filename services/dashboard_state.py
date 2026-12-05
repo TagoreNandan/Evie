@@ -166,6 +166,12 @@ def get_dashboard_state(db_path: str = "evie.db") -> Dict[str, Any]:
     except Exception:
         recent_activity = []
 
+    from services.event_log import get_event_log
+    try:
+        events = get_event_log().get_events(limit=100)
+    except Exception:
+        events = []
+
     return {
         "overall_status": overall_status,
         "security_score": {
@@ -182,4 +188,5 @@ def get_dashboard_state(db_path: str = "evie.db") -> Dict[str, Any]:
         "phishing_disclaimer": PHISHING_HEURISTIC_DISCLAIMER,
         "promotional_summary": promotional_summary,
         "recent_activity": recent_activity,
+        "event_log": events,
     }

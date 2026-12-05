@@ -22,9 +22,11 @@ import uuid
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Literal, Optional, Protocol, Sequence, Tuple
+from services.event_log import get_active_raw_command
 
 from pydantic import Field
 
+from services.computer_control.actions import discover_capabilities
 from services.computer_control.frontmost import FrontmostCheck
 from services.computer_control.gate import DEFAULT_POLICY, GatePolicy
 from services.computer_control.models import (
@@ -41,6 +43,8 @@ from services.computer_control.models import (
     SettleStatus,
     WindowKey,
     _Strict,
+    classify_container,
+    identifier_words,
     title_hash,
 )
 
@@ -100,12 +104,12 @@ class ObserverLimits:
     max_children: int = 500            # bounded AXChildren slice per element
     max_windows: int = 20
     messaging_timeout_s: float = 1.0   # applied by the backend to every element it hands out
-    time_budget_s: float = 15.0        # one full walk
+    time_budget_s: float = 4.0        # one full walk
     max_targets: int = 150             # bounded list for resolution / a future chooser
     max_semantic_nodes: int = 300      # the semantic graph that crosses the worker boundary (bounded message)
     settle_poll_s: float = 0.5
     settle_stable_polls: int = 3
-    settle_budget_s: float = 20.0
+    settle_budget_s: float = 4.0
     label_chars: int = 200
     value_chars: int = 120
 
@@ -290,7 +294,7 @@ def walk(backend: AXBackend, windows: Sequence[_Window], limits: ObserverLimits,
         if window.evie:
             result.excluded["evie_self_window"] += 1
             continue
-        stack = [(window.element, 0, (), root_id)]
+        stack = [(window.element, 0, (), root_id, ())]
         while stack:
             if clock() - started > limits.time_budget_s:
                 result.caps.add("time")
@@ -298,7 +302,7 @@ def walk(backend: AXBackend, windows: Sequence[_Window], limits: ObserverLimits,
             if result.total >= limits.max_nodes:
                 result.caps.add("nodes")
                 return result
-            element, depth, ancestors, parent_node_id = stack.pop()
+            element, depth, ancestors, parent_node_id, ancestor_containers = stack.pop()
             if not seen.add(element):
                 continue                                        # cycle / duplicate
             err_n, names = backend.attribute_names(element)
@@ -319,6 +323,8 @@ def walk(backend: AXBackend, windows: Sequence[_Window], limits: ObserverLimits,
             if depth == 0 or role == "AXWindow":
                 label = None
             identifier = _text(reader.read(element, "AXIdentifier", supported, role), 200)
+            if not label and identifier and depth > 0 and role not in ("AXApplication", "AXWindow"):
+                label = identifier_words(identifier)
             enabled = reader.read(element, "AXEnabled", supported, role)
             focused = reader.read(element, "AXFocused", supported, role)
             selected_raw = reader.read(element, "AXSelected", supported, role)
@@ -360,6 +366,16 @@ def walk(backend: AXBackend, windows: Sequence[_Window], limits: ObserverLimits,
             if sensitive_app:
                 flags.add(Sensitivity.SENSITIVE_APP)
 
+            caps = discover_capabilities(
+                role=role or "unknown",
+                subrole=subrole,
+                enabled=enabled if isinstance(enabled, bool) else None,
+                actions=actions,
+                settable=settable,
+                is_secure=secure,
+            )
+            c_type = classify_container(role or "unknown", subrole)
+            is_modal = c_type in ("dialog", "popover") or "dialog" in ancestor_containers or "popover" in ancestor_containers or any(r in ("AXDialog", "AXPopover", "AXSystemDialog") for r in ancestors)
             node_id = f"node_{len(result.semantic_nodes)}"
             struct_path = ("AXApplication",) + tuple(ancestors) + (role or "unknown",)
             sem_node = SemanticNode(
@@ -378,10 +394,13 @@ def walk(backend: AXBackend, windows: Sequence[_Window], limits: ObserverLimits,
                 app_identity=app_identity,
                 window_identity=window.key,
                 actions=actions,
+                capabilities=caps,
                 settable=settable,
                 frame=frame,
                 sensitivity=frozenset(flags),
                 window_index=window_index,
+                container_type=c_type,
+                on_screen=on_screen,
             )
             result.semantic_nodes[node_id] = sem_node
             if parent_node_id in result.semantic_nodes:
@@ -394,10 +413,13 @@ def walk(backend: AXBackend, windows: Sequence[_Window], limits: ObserverLimits,
                 "role": role or "unknown", "subrole": subrole, "label": label, "identifier": identifier,
                 "enabled": enabled if isinstance(enabled, bool) else None,
                 "focused": focused if isinstance(focused, bool) else None,
-                "value_summary": value, "actions": actions, "settable": settable, "frame": frame,
+                "selected": selected,
+                "value_summary": value, "actions": actions, "capabilities": caps, "settable": settable, "frame": frame,
                 "sensitivity": frozenset(flags), "window_index": window_index, "context": tuple(ancestors)[-20:],
                 "actionable": actionable, "order": len(result.nodes), "root": depth == 0,
                 "element": element,                             # in-process handle; never serialised
+                "node_id": node_id, "parent_node_id": parent_node_id,
+                "container_type": c_type, "on_screen": on_screen, "is_modal": is_modal,
             })
             if secure:
                 continue                                        # never descend into secure fields
@@ -413,8 +435,9 @@ def walk(backend: AXBackend, windows: Sequence[_Window], limits: ObserverLimits,
                 result.caps.add("depth")
                 continue
             child_ancestors = (*ancestors, role or "unknown")
+            child_containers = (*ancestor_containers, c_type) if c_type else ancestor_containers
             for kid in reversed(kids):                          # pre-order, left to right
-                stack.append((kid, depth + 1, child_ancestors, node_id))
+                stack.append((kid, depth + 1, child_ancestors, node_id, child_containers))
     return result
 
 
@@ -432,6 +455,8 @@ def read_identity(backend: AXBackend, element: Any, limits: ObserverLimits = DEF
     label = _text(reader.read(element, "AXTitle", supported, role), limits.label_chars) or \
         _text(reader.read(element, "AXDescription", supported, role), limits.label_chars)
     identifier = _text(reader.read(element, "AXIdentifier", supported, role), 200)
+    if not label and identifier and role not in ("AXApplication", "AXWindow"):
+        label = identifier_words(identifier)
     enabled = reader.read(element, "AXEnabled", supported, role)
     return AX_SUCCESS, {"role": role or "unknown", "subrole": subrole, "label": label, "identifier": identifier,
                         "enabled": enabled if isinstance(enabled, bool) else None}
@@ -447,16 +472,54 @@ def _useful(node: Dict[str, Any]) -> bool:
         or node["role"] in USEFUL_ROLES or Sensitivity.SECURE_FIELD in node["sensitivity"]
 
 
-def select_targets(nodes: Sequence[Dict[str, Any]], limit: int) -> Tuple[List[Dict[str, Any]], int]:
-    """Bounded, deterministic: actionable targets first (tree order), then other useful ones; no ranking."""
+def _visual_reading_order_key(n: Dict[str, Any]) -> Tuple[int, float, float, int]:
+    win_idx = n["window_index"] if n.get("window_index") is not None else 999999
+    frame = n.get("frame")
+    if frame is not None:
+        return (win_idx, frame.y, frame.x, n["order"])
+    return (win_idx, float("inf"), float("inf"), n["order"])
+
+
+def _rank_candidate_key(n: Dict[str, Any], utterance: Optional[str] = None) -> Tuple[int, int, int, int, int, int, float, float, int]:
+    """
+    Deterministic universal candidate ranking key for Phase 3 (large-tree scoping).
+    Evaluates:
+    1. Modal dialog/popover container priority (dialogs/popovers first)
+    2. Focused element or subtree priority
+    3. Actionable / capability-bearing status
+    4. Enabled state
+    5. On-screen / visible status
+    6. Main / active window index (window_index 0 first)
+    7. Visual reading order (y, x, order) as tie-breaker.
+    
+    Sort key returns a tuple where smaller values rank higher.
+    """
+    is_modal = n.get("is_modal") or n.get("container_type") in ("dialog", "popover") or any(r in ("AXDialog", "AXPopover", "AXSystemDialog") for r in n.get("context", ()))
+    modal_prio = 0 if is_modal else 1
+    focus_prio = 0 if n.get("focused") is True else 1
+    actionable_prio = 0 if n.get("actionable") else 1
+    enabled_prio = 0 if n.get("enabled") is not False else 1
+    screen_prio = 0 if n.get("on_screen") is True else 1
+    win_idx = n["window_index"] if n.get("window_index") is not None else 999999
+
+    frame = n.get("frame")
+    fy = frame.y if frame is not None else float("inf")
+    fx = frame.x if frame is not None else float("inf")
+    order = n.get("order", 0)
+
+    return (modal_prio, focus_prio, actionable_prio, enabled_prio, screen_prio, win_idx, fy, fx, order)
+
+
+def select_targets(nodes: Sequence[Dict[str, Any]], limit: int, utterance: Optional[str] = None) -> Tuple[List[Dict[str, Any]], int]:
+    """
+    Bounded, deterministic hierarchy and viewport-aware target selection (Phase 3).
+    Ranks useful nodes deterministically using _rank_candidate_key and returns top limit candidates
+    plus the count of truncated targets.
+    """
     useful = [n for n in nodes if _useful(n)]
-    if len(useful) <= limit:
-        return useful, 0
-    actionable = [n for n in useful if n["actionable"]]
-    rest = [n for n in useful if not n["actionable"]]
-    chosen = (actionable + rest)[:limit]
-    chosen.sort(key=lambda n: n["order"])
-    return chosen, len(useful) - len(chosen)
+    useful.sort(key=lambda n: _rank_candidate_key(n, utterance))
+    chosen = useful[:limit]
+    return chosen, max(0, len(useful) - len(chosen))
 
 
 # --- settle ---
@@ -523,7 +586,7 @@ def wait_for_settle(poll: Callable[[], Tuple[str, int]], limits: ObserverLimits,
 
 def _fingerprint(targets: Sequence[ObservedTarget], windows: Sequence[WindowKey]) -> str:
     data = [[w.identity(), w.is_main, w.is_focused] for w in windows] + [
-        [t.role, t.subrole, t.label, t.identifier, t.enabled, t.focused, t.value_summary, t.window_index]
+        [t.role, t.subrole, t.label, t.identifier, t.enabled, t.focused, t.selected, t.value_summary, t.window_index]
         for t in targets]
     return hashlib.sha256(json.dumps(data, default=str).encode()).hexdigest()[:32]
 
@@ -550,6 +613,10 @@ class ObservationHandles:
     windows: List[Any] = field(default_factory=list)
     targets: List[Any] = field(default_factory=list)
 
+    @property
+    def main_window(self) -> Optional[Any]:
+        return self.windows[0] if self.windows else None
+
 
 def observe_app(backend: AXBackend, app_element: Any, app: AppIdentity, **kwargs) -> Observation:
     """One read-only observation of an already-running app. Never acts, never launches, never focuses."""
@@ -566,6 +633,7 @@ def observe_app_with_handles(backend: AXBackend, app_element: Any, app: AppIdent
                               clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
                               now: Callable[[], float] = time.time,
                               obs_id: Optional[str] = None) -> Tuple[Observation, ObservationHandles]:
+    print(f"3 {get_active_raw_command()}", flush=True)
     obs_id = obs_id or f"obs-{uuid.uuid4().hex[:16]}"
     started = clock()
     running = tuple(running_apps)[:500]
@@ -593,11 +661,29 @@ def observe_app_with_handles(backend: AXBackend, app_element: Any, app: AppIdent
     for (attribute, role, code), count in list(errors.items()):
         result.errors[(attribute, role, code)] += count
     chosen, truncated = select_targets(result.nodes, limits.max_targets)
+    chosen_node_map = {n["node_id"]: idx for idx, n in enumerate(chosen) if "node_id" in n}
+    all_node_map = {n["node_id"]: n for n in result.nodes if "node_id" in n}
+    target_parents: Dict[int, Optional[int]] = {}
+    target_children: Dict[int, List[int]] = {i: [] for i in range(len(chosen))}
+    for i, n in enumerate(chosen):
+        p_id = n.get("parent_node_id")
+        nearest_parent_target = None
+        while p_id and p_id != result.root_id:
+            if p_id in chosen_node_map:
+                nearest_parent_target = chosen_node_map[p_id]
+                break
+            parent_node = all_node_map.get(p_id)
+            p_id = parent_node.get("parent_node_id") if parent_node else None
+        target_parents[i] = nearest_parent_target
+        if nearest_parent_target is not None:
+            target_children[nearest_parent_target].append(i)
+
     targets = tuple(ObservedTarget(
         index=i, obs_id=obs_id, role=n["role"], subrole=n["subrole"], label=n["label"], identifier=n["identifier"],
-        context=n["context"], enabled=n["enabled"], focused=n["focused"], value_summary=n["value_summary"],
-        actions=n["actions"], settable=n["settable"], frame=n["frame"], sensitivity=n["sensitivity"],
-        window_index=n["window_index"]) for i, n in enumerate(chosen))
+        context=n["context"], enabled=n["enabled"], focused=n["focused"], selected=n["selected"], value_summary=n["value_summary"],
+        actions=n["actions"], capabilities=n.get("capabilities", ()), settable=n["settable"], frame=n["frame"], sensitivity=n["sensitivity"],
+        window_index=n["window_index"], parent_index=target_parents[i], child_indices=tuple(target_children[i]),
+        container_type=n.get("container_type"), on_screen=n.get("on_screen")) for i, n in enumerate(chosen))
 
     window_keys = tuple(w.key for w in windows)
     if any(w.evie for w in windows):
@@ -629,6 +715,10 @@ def observe_app_with_handles(backend: AXBackend, app_element: Any, app: AppIdent
         ax_errors=ax_errors, caps_hit=tuple(sorted(result.caps)), menu_bar_pruned=True, evie_self=evie,
         web_area_present=result.web, duration_ms=round((clock() - started) * 1000, 1),
         fingerprint=_fingerprint(targets, window_keys))
+    print(f"=== OBSERVER GENERATED {len(targets)} TARGETS FOR APP {app.bundle_id} ===", flush=True)
+    for idx, t in enumerate(targets):
+        print(f"  [{idx:02d}] role={t.role!r} | title/label={t.label!r} | identifier={t.identifier!r} | enabled={t.enabled}", flush=True)
+    print(f"=== END OBSERVER GENERATED TARGETS ===", flush=True)
     handles = ObservationHandles(app=app_element, windows=[w.element for w in windows],
                                  targets=[n["element"] for n in chosen])
     return observation, handles

@@ -27,31 +27,52 @@ class _Strict(BaseModel):
 
 class Op(str, Enum):
     """Closed operation vocabulary for universal computer control."""
+    # Canonical Application / Window Operations
     ACTIVATE_APP = "activate_app"
-    FOCUS = "focus"
+    FOCUS_WINDOW = "focus_window"
+    CLOSE_WINDOW = "close_window"
+    MINIMIZE_WINDOW = "minimize_window"
+    QUIT_APP = "quit_app"
+
+    # Canonical Accessible Element Operations
     CLICK_ELEMENT = "click_element"
     SET_TEXT = "set_text"
     SELECT_TEXT = "select_text"
+    SELECT_ELEMENT = "select_element"
+    SCROLL_ELEMENT = "scroll_element"
+    SET_SLIDER_VALUE = "set_slider_value"
+    SHOW_CONTEXT_MENU = "show_context_menu"
+
+    # Canonical Pointer / Input Operations
+    HOVER_ELEMENT = "hover_element"
+    DRAG_ELEMENT = "drag_element"
+    PRESS_SHORTCUT = "press_shortcut"
+    COPY_SELECTION = "copy_selection"
+    PASTE_CLIPBOARD = "paste_clipboard"
+
+    # Canonical Web Operations
+    NAVIGATE_URL = "navigate_url"
+
+    # Backward compatibility operations
+    FOCUS = "focus"
     PRESS = "press"
     SCROLL = "scroll"
     SELECT = "select"
     SELECT_TAB = "select_tab"
     MENU_ITEM_SELECT = "menu_item_select"
-    COPY_SELECTION = "copy_selection"
-    PASTE_CLIPBOARD = "paste_clipboard"
     WAIT_FOR_STATE = "wait_for_state"
-    # CC-1b candidates: names reserved for schema compatibility; disabled, no parameters defined.
     LAUNCH_APP = "launch_app"
     PRESS_KEY = "press_key"
     OPEN_URL = "open_url"
     SCROLL_INTO_VIEW = "scroll_into_view"
     NAVIGATE_BACK = "navigate_back"
     NAVIGATE_FORWARD = "navigate_forward"
-    CLOSE_WINDOW = "close_window"
     CLOSE_TAB = "close_tab"
-    QUIT_APP = "quit_app"
     SWITCH_APP = "switch_app"
     SWITCH_WINDOW = "switch_window"
+    SET_SLIDER = "set_slider"
+    INCREMENT = "increment"
+    DECREMENT = "decrement"
     NEW_WINDOW = "new_window"
     NEW_TAB = "new_tab"
 
@@ -113,6 +134,7 @@ class ResolutionMethod(str, Enum):
     IDENTIFIER = "identifier"
     EXACT = "exact"
     ORDINAL = "ordinal"
+    SEMANTIC = "semantic"
 
 
 class StateLayer(str, Enum):
@@ -132,6 +154,119 @@ class Sensitivity(str, Enum):
 SECURE_ROLES = frozenset({"AXSecureTextField"})
 _WS = re.compile(r"\s+")
 BUNDLE_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9.\-_]{0,254}$"
+
+
+_IDENTIFIER_SPLIT = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|[_-]")
+
+_SYMBOL_SYNONYMS = {
+    "+": "plus",
+    "add": "plus",
+    "-": "minus",
+    "−": "minus",  # Unicode MINUS SIGN (U+2212)
+    "–": "minus",  # EN DASH (U+2013)
+    "—": "minus",  # EM DASH (U+2014)
+    "subtract": "minus",
+    "*": "multiply",
+    "times": "multiply",
+    "x": "multiply",
+    "/": "divide",
+    "division": "divide",
+    "slash": "divide",
+    "=": "equals",
+    "equal": "equals",
+}
+
+_DIGIT_WORDS = {
+    "zero": "0", "0": "0",
+    "one": "1", "1": "1", "first": "1",
+    "two": "2", "2": "2", "second": "2",
+    "three": "3", "3": "3", "third": "3",
+    "four": "4", "4": "4", "fourth": "4",
+    "five": "5", "5": "5", "fifth": "5",
+    "six": "6", "6": "6", "sixth": "6",
+    "seven": "7", "7": "7", "seventh": "7",
+    "eight": "8", "8": "8", "eighth": "8",
+    "nine": "9", "9": "9", "ninth": "9",
+}
+
+_ACTION_VERBS = frozenset({"click", "press", "tap", "select", "choose", "push", "open", "toggle"})
+_ARTICLES = frozenset({"the", "a", "an"})
+_CONTROL_NOUNS = frozenset({
+    "button", "icon", "link", "control", "symbol", "key", "item", "option",
+    "tab", "menu", "window", "text", "field", "checkbox", "radio"
+})
+
+
+def identifier_words(identifier: Optional[str]) -> Optional[str]:
+    """Extract readable words from an AXIdentifier (e.g. 'Add' -> 'add', 'AllClear' -> 'all clear')."""
+    if not identifier or not isinstance(identifier, str):
+        return None
+    cleaned = _IDENTIFIER_SPLIT.sub(" ", identifier).strip()
+    return normalize(cleaned)
+
+
+def normalize_semantic_label(text: Optional[str]) -> Optional[str]:
+    """Semantic label normalisation: case-fold, collapse whitespace, strip positional carrier words, and canonicalise symbol/digit equivalents."""
+    norm = normalize(text)
+    if not norm:
+        return norm
+    words = norm.split()
+
+    # Positional carrier stripping for multi-word phrases:
+    # 1. Strip leading action verb if phrase has > 1 words
+    if len(words) > 1 and words[0] in _ACTION_VERBS:
+        words = words[1:]
+
+    # 2. Strip leading article if phrase has > 1 words
+    if len(words) > 1 and words[0] in _ARTICLES:
+        words = words[1:]
+
+    # 3. Strip trailing control noun if phrase has > 1 words
+    if len(words) > 1 and words[-1] in _CONTROL_NOUNS:
+        words = words[:-1]
+
+    mapped = [_SYMBOL_SYNONYMS.get(w, _DIGIT_WORDS.get(w, w)) for w in words]
+    return " ".join(mapped)
+
+
+def normalize_voice_transcript(transcript: Optional[str]) -> Tuple[str, str]:
+    """
+    Universal voice command transcript normaliser.
+    Returns (raw_transcript, normalized_transcript).
+    Corrects STT misrecognitions (e.g. 'place' -> 'plus', 'fresh' -> 'press') ONLY when the phrase is in a command/control context.
+    Does NOT modify ordinary English sentences.
+    """
+    if not transcript or not isinstance(transcript, str):
+        return "", ""
+    if not transcript.strip():
+        return "", ""
+    raw = transcript
+
+    lowered = raw.lower()
+
+    # Phonetic verb mishearing check: "fresh" -> "press" at start of utterance before plausible UI targets/numbers/nouns
+    is_fresh_command = bool(re.search(
+        r"^\s*fresh\b(?:\s+(?:on\s+|the\s+)*(?:\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|plus|minus|times|divided|equals?|enter|escape|space|backspace|delete|tab)\b|\s+.*?\b(?:button|link|tab|icon|control|key|item|option)\b)",
+        lowered
+    ))
+
+    working = raw
+    if is_fresh_command:
+        working = re.sub(r"^\s*fresh\b", "press", working, flags=re.I)
+
+    lowered_working = working.lower()
+
+    is_command_verb = bool(re.search(r"^\s*(?:click|press|tap|select|choose|push)\b", lowered_working))
+    has_control_noun = bool(re.search(r"\b(?:button|link|tab|icon|control|key|item|option)\b", lowered_working))
+    has_math_pattern = bool(re.search(r"\b(?:\d+|zero|one|two|three|four|five|six|seven|eight|nine)\s+(?:place|plus|minus|times|divided)\b", lowered_working))
+
+    in_command_context = is_command_verb or has_control_noun or has_math_pattern
+
+    if not in_command_context:
+        return raw, raw
+
+    normalized = re.sub(r"\bplace\b", "plus", working, flags=re.I)
+    return raw, normalized
 
 
 def normalize(text: Optional[str]) -> Optional[str]:
@@ -184,6 +319,47 @@ class SettleInfo(_Strict):
     elapsed_ms: int = Field(..., ge=0)
 
 
+def classify_container(role: str, subrole: Optional[str] = None) -> Optional[str]:
+    """
+    Pure, application-independent universal container classification (Phase 2).
+    Classifies structural UI elements into standard container types based strictly on AX role and subrole.
+    Returns container_type string or None if the element is not a container.
+    """
+    if not role:
+        return None
+
+    if role == "AXWindow":
+        if subrole in ("AXDialog", "AXSystemDialog"):
+            return "dialog"
+        return "window"
+
+    if role == "AXSheet" or subrole == "AXDialog":
+        return "dialog"
+
+    if role in ("AXPopover", "AXHelpTag") or subrole == "AXPopover":
+        return "popover"
+
+    if role in ("AXTabGroup", "AXTabList") or subrole in ("AXTabGroup", "AXTabList"):
+        return "tab_group"
+
+    if role in ("AXMenuBar", "AXMenu", "AXMenuButton", "AXPopUpButton") or subrole == "AXMenu":
+        return "menu"
+
+    if role in ("AXToolbar", "AXToolBar"):
+        return "toolbar"
+
+    if role in ("AXScrollArea", "AXScrollView"):
+        return "scroll_area"
+
+    if role == "AXWebArea" or subrole == "AXWebArea":
+        return "web_area"
+
+    if role in ("AXGroup", "AXSplitGroup", "AXLayoutArea", "AXOutline", "AXTable", "AXList"):
+        return "generic_container"
+
+    return None
+
+
 # --- Targets ---
 
 class ObservedTarget(_Strict):
@@ -197,12 +373,18 @@ class ObservedTarget(_Strict):
     context: Tuple[str, ...] = Field(default=(), max_length=20)   # ancestor role path, root first
     enabled: Optional[bool] = None    # None = attribute unsupported (e.g. TextEdit's AXTextArea)
     focused: Optional[bool] = None
+    selected: Optional[bool] = None
     value_summary: Optional[str] = Field(None, max_length=120)
     actions: Tuple[str, ...] = Field(default=(), max_length=20)
+    capabilities: Tuple[str, ...] = Field(default=(), max_length=20)
     settable: Tuple[str, ...] = Field(default=(), max_length=20)  # settable AX attributes, e.g. AXSelectedText
     frame: Optional[Frame] = None
     sensitivity: FrozenSet[Sensitivity] = frozenset()
     window_index: Optional[int] = Field(None, ge=0)   # index into Observation.windows
+    parent_index: Optional[int] = Field(None, ge=0)
+    child_indices: Tuple[int, ...] = Field(default=(), max_length=500)
+    container_type: Optional[str] = Field(None, max_length=64)
+    on_screen: Optional[bool] = None
 
     @model_validator(mode="before")
     @classmethod
@@ -269,10 +451,17 @@ class SemanticNode(_Strict):
     app_identity: Optional[AppIdentity] = None
     window_identity: Optional[WindowKey] = None
     actions: Tuple[str, ...] = Field(default=(), max_length=20)
+    capabilities: Tuple[str, ...] = Field(default=(), max_length=20)
     settable: Tuple[str, ...] = Field(default=(), max_length=20)
     frame: Optional[Frame] = None
     sensitivity: FrozenSet[Sensitivity] = frozenset()
     window_index: Optional[int] = Field(None, ge=0)
+    container_type: Optional[str] = Field(None, max_length=64)
+    on_screen: Optional[bool] = None
+
+    @property
+    def value_summary(self) -> Optional[str]:
+        return self.safe_value_summary
 
     @model_validator(mode="before")
     @classmethod
@@ -352,11 +541,23 @@ class Observation(_Strict):
         return self.window
 
     @property
+    def continuation_available(self) -> bool:
+
+
+        
+        """True when useful or actionable targets were truncated beyond the bounded candidate limit."""
+        if self.counts is not None and getattr(self.counts, "targets_truncated", 0) > 0:
+            return True
+        return False
+
+    @property
     def degraded(self) -> bool:
         return bool(self.caps_hit)
 
 
 SystemObservation = Observation
+UniversalObservation = Observation
+UniversalSemanticNode = SemanticNode
 
 
 class ResolvedTarget(_Strict):
@@ -459,6 +660,50 @@ class CloseWindowArgs(_Strict):
     pass
 
 
+class SetSliderArgs(_Strict):
+    value: float = Field(..., ge=-1000000.0, le=1000000.0)
+
+
+IncrementArgs = NoArgs
+DecrementArgs = NoArgs
+MinimizeWindowArgs = NoArgs
+ShowContextMenuArgs = NoArgs
+HoverElementArgs = NoArgs
+DragElementArgs = NoArgs
+
+ShortcutName = Literal[
+    "Command+C", "Command+V", "Command+F", "Command+Z",
+    "Command+S", "Command+W", "Command+T"
+]
+
+
+class NavigateUrlArgs(_Strict):
+    url: str = Field(..., min_length=1, max_length=2048)
+
+
+class PressShortcutArgs(_Strict):
+    shortcut: ShortcutName
+
+
+    @field_validator("shortcut", mode="before")
+    @classmethod
+    def _normalize_shortcut(cls, value: Any) -> str:
+        if not isinstance(value, str):
+            return value
+        v = value.strip()
+        v_low = v.lower().replace(" ", "")
+        mapping = {
+            "command+c": "Command+C", "cmd+c": "Command+C", "commandc": "Command+C", "cmdc": "Command+C",
+            "command+v": "Command+V", "cmd+v": "Command+V", "commandv": "Command+V", "cmdv": "Command+V",
+            "command+f": "Command+F", "cmd+f": "Command+F", "commandf": "Command+F", "cmdf": "Command+F",
+            "command+z": "Command+Z", "cmd+z": "Command+Z", "commandz": "Command+Z", "cmdz": "Command+Z",
+            "command+s": "Command+S", "cmd+s": "Command+S", "commands": "Command+S", "cmds": "Command+S",
+            "command+w": "Command+W", "cmd+w": "Command+W", "commandw": "Command+W", "cmdw": "Command+W",
+            "command+t": "Command+T", "cmd+t": "Command+T", "commandt": "Command+T", "cmdt": "Command+T",
+        }
+        return mapping.get(v_low, v)
+
+
 SwitchAppArgs = ActivateAppArgs
 SwitchWindowArgs = NoArgs
 
@@ -469,12 +714,17 @@ CAPABILITY_MATRIX: Dict[str, Op] = {
     "quit application": Op.QUIT_APP,
     "switch application": Op.SWITCH_APP,
     "switch window": Op.SWITCH_WINDOW,
+    "minimize window": Op.MINIMIZE_WINDOW,
+    "set slider": Op.SET_SLIDER,
+    "increment": Op.INCREMENT,
+    "decrement": Op.DECREMENT,
 }
 
 
 OpArgs = Union[
     NoArgs, ActivateAppArgs, SetTextArgs, SelectTextArgs, ScrollArgs, PressKeyArgs,
-    ClickElementArgs, SelectArgs, SelectTabArgs, WaitForStateArgs, QuitAppArgs, CloseWindowArgs
+    ClickElementArgs, SelectArgs, SelectTabArgs, WaitForStateArgs, QuitAppArgs, CloseWindowArgs,
+    SetSliderArgs, PressShortcutArgs
 ]
 
 
@@ -489,6 +739,55 @@ class UniversalAction(_Strict):
     args: OpArgs = Field(default_factory=NoArgs)
     target_spec: Optional[Any] = None
     created_at: float = Field(0.0, ge=0)
+
+
+FORBIDDEN_CONTRACT_KEYS: FrozenSet[str] = frozenset({
+    "x", "y", "script", "applescript", "shell", "pointer", "address",
+    "raw_coords", "coordinates", "code"
+})
+
+
+class UniversalActionContract(_Strict):
+    """
+    Canonical immutable internal contract for universal computer interaction.
+    Model outputs must NEVER instantiate or execute this contract directly;
+    the chooser boundary validates model output into this contract before gate checks.
+    """
+    obs_id: str = Field(..., min_length=1, max_length=64)
+    op: Op
+    target_index: Optional[int] = Field(None, ge=0)
+    secondary_target_index: Optional[int] = Field(None, ge=0)
+    capability: str = Field(..., min_length=1, max_length=64)
+    text_payload: Optional[str] = Field(None, max_length=10000)
+    args: Dict[str, Any] = Field(default_factory=dict)
+    required_bundle_id: Optional[str] = Field(None, pattern=BUNDLE_ID_PATTERN)
+    required_focused_target: Optional[str] = Field(None, max_length=200)
+    required_window_index: Optional[int] = Field(None, ge=0)
+    expected_status_change: Optional[str] = Field(None, max_length=200)
+
+    @model_validator(mode="after")
+    def _validate_contract(self) -> "UniversalActionContract":
+        if self.op is Op.DRAG_ELEMENT:
+            if self.target_index is None:
+                raise ValueError("DRAG_ELEMENT requires target_index")
+            if self.secondary_target_index is None:
+                raise ValueError("DRAG_ELEMENT requires secondary_target_index")
+            if self.target_index == self.secondary_target_index:
+                raise ValueError("DRAG_ELEMENT requires distinct target_index and secondary_target_index")
+        elif self.secondary_target_index is not None:
+            raise ValueError(
+                "secondary_target_index is only permitted for operations requiring a second target (DRAG_ELEMENT)"
+            )
+
+        if self.op in (Op.SHOW_CONTEXT_MENU, Op.HOVER_ELEMENT, Op.CLICK_ELEMENT, Op.SET_TEXT, Op.SELECT_TEXT, Op.SELECT_ELEMENT, Op.SCROLL_ELEMENT, Op.SET_SLIDER_VALUE) and self.target_index is None:
+            raise ValueError(f"{self.op.value} requires target_index")
+
+        for key in self.args:
+            if key.lower() in FORBIDDEN_CONTRACT_KEYS:
+                raise ValueError(
+                    f"args contains forbidden field '{key}': no raw coordinates, scripts, or shell payloads allowed"
+                )
+        return self
 
 
 # --- Gate, request, result ---
@@ -519,6 +818,7 @@ class ActionRequest(_Strict):
     step: int = Field(..., ge=1)
     op: Op
     target: Optional[ResolvedTarget] = None
+    secondary_target: Optional[ResolvedTarget] = None
     args: OpArgs
     obs_id: str = Field(..., min_length=1, max_length=64)
     gate: GateDecision
@@ -553,6 +853,15 @@ class ActionRequest(_Strict):
             raise ValueError(f"{self.op.value} does not take a target")
         if self.target is not None and self.target.obs_id != self.obs_id:
             raise ValueError("target must be resolved against the request's observation")
+        if self.op is Op.DRAG_ELEMENT:
+            if self.secondary_target is None:
+                raise ValueError("DRAG_ELEMENT requires secondary_target")
+            if self.secondary_target.obs_id != self.obs_id:
+                raise ValueError("secondary_target must be resolved against the request's observation")
+            if self.target is not None and self.target.target.index == self.secondary_target.target.index:
+                raise ValueError("DRAG_ELEMENT requires distinct target and secondary_target")
+        elif self.secondary_target is not None:
+            raise ValueError("secondary_target is only permitted for DRAG_ELEMENT")
         if not self.gate.allowed:
             raise ValueError("an ActionRequest exists only for gate-approved actions")
         return self

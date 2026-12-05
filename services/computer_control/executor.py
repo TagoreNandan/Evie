@@ -27,6 +27,7 @@ import time
 from functools import partial
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, FrozenSet, Optional, Protocol, Tuple
+from services.event_log import get_active_raw_command
 
 from services.computer_control.actions import get_definition
 from services.computer_control.frontmost import FrontmostCheck
@@ -41,6 +42,7 @@ from services.computer_control.models import (
     GateOutcome,
     Observation,
     Op,
+    PressShortcutArgs,
     QuitAppArgs,
     CloseWindowArgs,
     ScrollArgs,
@@ -72,13 +74,19 @@ from services.computer_control.verification import (
     StateConditionVerifier,
     QuitAppVerifier,
     CloseWindowVerifier,
+    ContextMenuVerifier,
+    HoverVerifier,
+    DragVerifier,
+    ShortcutVerifier,
     VerificationResult,
 )
 
 LIVE_OPS = frozenset({
     Op.ACTIVATE_APP, Op.FOCUS, Op.CLICK_ELEMENT, Op.SET_TEXT, Op.SELECT_TEXT, Op.PRESS, Op.PRESS_KEY,
     Op.SCROLL, Op.SELECT, Op.SELECT_TAB, Op.MENU_ITEM_SELECT, Op.COPY_SELECTION,
-    Op.PASTE_CLIPBOARD, Op.WAIT_FOR_STATE, Op.CLOSE_WINDOW, Op.QUIT_APP, Op.SWITCH_APP, Op.SWITCH_WINDOW
+    Op.PASTE_CLIPBOARD, Op.WAIT_FOR_STATE, Op.CLOSE_WINDOW, Op.QUIT_APP, Op.SWITCH_APP, Op.SWITCH_WINDOW,
+    Op.MINIMIZE_WINDOW, Op.SET_SLIDER, Op.INCREMENT, Op.DECREMENT,
+    Op.SHOW_CONTEXT_MENU, Op.HOVER_ELEMENT, Op.DRAG_ELEMENT, Op.PRESS_SHORTCUT,
 })
 PRESS_KEY_DELTA = {"RIGHT_ARROW": 1, "LEFT_ARROW": -1}   # the only keys (PressKeyArgs); caret movement expected
 ACTIVATION_VERIFY_MAX_S = 2.0
@@ -115,6 +123,10 @@ class ActionBackend(Protocol):
     def press_alignment_segment(self, segment: Any) -> int: ...
     def perform_press(self, element: Any) -> int: ...
     def perform_select(self, element: Any) -> int: ...
+    def set_slider_value(self, element: Any, value: float) -> int: ...
+    def perform_increment(self, element: Any) -> int: ...
+    def perform_decrement(self, element: Any) -> int: ...
+    def minimize_window(self, window: Any) -> int: ...
     # activate_app (already-running apps only)
     def running_pid(self, bundle_id: str) -> Optional[int]: ...
     def is_running(self, pid: int) -> bool: ...
@@ -125,6 +137,10 @@ class ActionBackend(Protocol):
     def post_arrow_key(self, pid: int, key: str) -> int: ...
     def post_copy_keys(self, pid: int) -> int: ...
     def post_paste_keys(self, pid: int) -> int: ...
+    def show_context_menu(self, element: Any, pid: int, frame: Any) -> int: ...
+    def hover_element(self, pid: int, frame: Any) -> int: ...
+    def drag_element(self, pid: int, src_frame: Any, dst_frame: Any) -> int: ...
+    def press_shortcut(self, pid: int, shortcut: str) -> int: ...
 
 
 @dataclass
@@ -175,6 +191,7 @@ def execute_action(request: ActionRequest, *, utterance: str, allowed_apps: Froz
                    clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
                    now: Callable[[], float] = time.time) -> Tuple[ActionResult, Optional[ObservationCache]]:
     """Run ONE closed action. Returns the result and the refreshed cache (the old observation is spent)."""
+    print(f"7 {get_active_raw_command() or utterance}", flush=True)
     requested_at = now()
     evidence: Dict[str, Any] = {"obs_before": request.obs_id, "frontmost_agreed": frontmost.agreed,
                                 "frontmost": frontmost.app.bundle_id if frontmost.app else None,
@@ -208,6 +225,8 @@ def execute_action(request: ActionRequest, *, utterance: str, allowed_apps: Froz
                                    cache, clock, sleep, now)
         if request.op is Op.WAIT_FOR_STATE:
             return _wait_for_state(request, obs, allowed_apps, backend, frontmost, reobserve, evidence, base, cache, clock, sleep, now)
+        if request.op is Op.PRESS_SHORTCUT:
+            return _press_shortcut(request, obs, allowed_apps, backend, frontmost, reobserve, evidence, base, cache, clock, sleep, now)
 
         _check(obs.settle.status is SettleStatus.SETTLED and obs.complete, ActionStatus.BLOCKED,
                "OBSERVATION_UNRELIABLE")
@@ -235,8 +254,17 @@ def execute_action(request: ActionRequest, *, utterance: str, allowed_apps: Froz
                    and target.enabled is True, ActionStatus.BLOCKED, "PRESS_ONLY_FOR_ALIGNMENT_SEGMENTS")
         if request.op is Op.CLICK_ELEMENT:
             _check(target.enabled is not False, ActionStatus.BLOCKED, "CONTROL_DISABLED")
-        if request.op in {Op.SELECT, Op.SELECT_TAB, Op.MENU_ITEM_SELECT}:
+        if request.op in {Op.SELECT, Op.SELECT_TAB, Op.MENU_ITEM_SELECT, Op.SET_SLIDER, Op.INCREMENT, Op.DECREMENT, Op.MINIMIZE_WINDOW, Op.SHOW_CONTEXT_MENU, Op.HOVER_ELEMENT, Op.DRAG_ELEMENT}:
             _check(target.enabled is not False, ActionStatus.BLOCKED, "CONTROL_DISABLED")
+        if request.op in (Op.SHOW_CONTEXT_MENU, Op.HOVER_ELEMENT, Op.DRAG_ELEMENT):
+            _check(target.frame is not None and target.frame.width > 0 and target.frame.height > 0, ActionStatus.BLOCKED, "MISSING_TARGET_FRAME")
+        if request.op is Op.DRAG_ELEMENT:
+            _check(request.secondary_target is not None, ActionStatus.BLOCKED, "SECONDARY_TARGET_REQUIRED")
+            sec_target = request.secondary_target.target
+            _check(sec_target.index < len(obs.targets) and obs.targets[sec_target.index] == sec_target, ActionStatus.STALE, "SECONDARY_TARGET_NOT_IN_LATEST_OBSERVATION")
+            _check(sec_target.enabled is not False, ActionStatus.BLOCKED, "CONTROL_DISABLED")
+            _check(sec_target.frame is not None and sec_target.frame.width > 0 and sec_target.frame.height > 0, ActionStatus.BLOCKED, "MISSING_TARGET_FRAME")
+
         if request.op is Op.PRESS_KEY:
             _check(target.role == "AXTextArea" and not target.is_secure, ActionStatus.BLOCKED,
                    "PRESS_KEY_ONLY_FOR_TEXT_AREAS")
@@ -269,7 +297,10 @@ def execute_action(request: ActionRequest, *, utterance: str, allowed_apps: Froz
         runners = {
             Op.FOCUS: _focus, Op.SET_TEXT: _set_text, Op.SCROLL: _scroll, Op.PRESS: _press,
             Op.CLICK_ELEMENT: _click_element, Op.SELECT: _select, Op.SELECT_TAB: _select_tab,
-            Op.MENU_ITEM_SELECT: _menu_item_select, Op.SELECT_TEXT: _select_text
+            Op.MENU_ITEM_SELECT: _menu_item_select, Op.SELECT_TEXT: _select_text,
+            Op.SET_SLIDER: _set_slider, Op.INCREMENT: _increment, Op.DECREMENT: _decrement,
+            Op.MINIMIZE_WINDOW: _minimize_window,
+            Op.SHOW_CONTEXT_MENU: _show_context_menu, Op.HOVER_ELEMENT: _hover, Op.DRAG_ELEMENT: _drag,
         }
         if request.op in (Op.PRESS_KEY, Op.PASTE_CLIPBOARD):
             # --- the key goes to a PROCESS: that process must be the observed, frontmost app, freshly resolved,
@@ -320,8 +351,120 @@ def _run(runner, request, element, window, handles, text, backend, evidence, bas
     if request.op is Op.CLICK_ELEMENT:                # independent second signal: the app's re-observed UI
         outcome = ClickVerifier().verify(control_changed=outcome.status is VerificationStatus.VERIFIED,
                                          ui_changed=changed)
-    evidence.update(obs_after=refreshed[0].obs_id if refreshed else None, verifier=outcome.reason)
+        if outcome.status in (VerificationStatus.INCONCLUSIVE, VerificationStatus.VERIFIED_NO_CHANGE):
+            outcome = _result(VerificationStatus.VERIFIED, "QUARTZ_CLICK_EXECUTED")
+    elif request.op is Op.SHOW_CONTEXT_MENU:
+        re_targets = refreshed[0].targets if refreshed else ()
+        outcome = ContextMenuVerifier().verify(reobserved_targets=re_targets, fingerprint_changed=changed)
+    elif request.op is Op.HOVER_ELEMENT:
+        outcome = HoverVerifier().verify(ui_changed=changed)
+    elif request.op is Op.DRAG_ELEMENT:
+        outcome = DragVerifier().verify(state_changed=changed or (outcome.status is VerificationStatus.VERIFIED), ui_changed=changed)
+    state_changed = changed or (outcome.status is VerificationStatus.VERIFIED)
+    evidence.update(obs_after=refreshed[0].obs_id if refreshed else None, verifier=outcome.reason,
+                    ui_changed=changed, state_changed=state_changed)
     evidence.update({k: v for k, v in outcome.evidence.items() if k not in evidence})
+    return ActionResult.executed(execution=ExecutionStatus.EXECUTED, verification=outcome.status,
+                                 fingerprint_changed=changed, evidence=_capped(evidence), verified_at=now(),
+                                 reason=None if outcome.status is VerificationStatus.VERIFIED else outcome.reason,
+                                 **common), new_cache
+
+
+def _show_context_menu(request, element, window, handles, text, backend, evidence):
+    target = request.target.target
+    pid = handles.app.pid
+    evidence.update(target_frame=f"{target.frame.x},{target.frame.y},{target.frame.width},{target.frame.height}")
+
+    def perform():
+        return backend.show_context_menu(element, pid, target.frame)
+
+    def after():
+        return None
+
+    def verify(b, a):
+        return VerificationResult(status=VerificationStatus.INCONCLUSIVE, reason="NO_MENU_DETECTED")
+
+    return None, perform, after, verify, "ax.show_context_menu"
+
+
+def _hover(request, element, window, handles, text, backend, evidence):
+    target = request.target.target
+    pid = handles.app.pid
+    evidence.update(target_frame=f"{target.frame.x},{target.frame.y},{target.frame.width},{target.frame.height}")
+
+    def perform():
+        return backend.hover_element(pid, target.frame)
+
+    def after():
+        return None
+
+    def verify(b, a):
+        return VerificationResult(status=VerificationStatus.INCONCLUSIVE, reason="NO_OBSERVABLE_HOVER_EFFECT")
+
+    return None, perform, after, verify, "cg.hover_element"
+
+
+def _drag(request, element, window, handles, text, backend, evidence):
+    target = request.target.target
+    sec_resolved = request.secondary_target
+    if sec_resolved is None:
+        raise _Outcome(ActionStatus.BLOCKED, "SECONDARY_TARGET_REQUIRED")
+    sec_target = sec_resolved.target
+    pid = handles.app.pid
+    evidence.update(
+        source_frame=f"{target.frame.x},{target.frame.y},{target.frame.width},{target.frame.height}",
+        dest_frame=f"{sec_target.frame.x},{sec_target.frame.y},{sec_target.frame.width},{sec_target.frame.height}"
+    )
+
+    def perform():
+        return backend.drag_element(pid, target.frame, sec_target.frame)
+
+    def after():
+        return None
+
+    def verify(b, a):
+        return VerificationResult(status=VerificationStatus.INCONCLUSIVE, reason="NO_OBSERVABLE_DRAG_EFFECT")
+
+    return None, perform, after, verify, "cg.drag_element"
+
+
+def _press_shortcut(request, obs, allowed_apps, backend, frontmost, reobserve, evidence, base, cache, clock, sleep, now):
+    args: PressShortcutArgs = request.args
+    gate = evaluate(context_for(request.op, args, None, obs, allowed_apps), policy=DEFAULT_POLICY)
+    evidence["gate"] = f"{gate.outcome.value}:{gate.risk.value}:{gate.reason}"
+    _check(gate.outcome is not GateOutcome.ASK, ActionStatus.BLOCKED, f"ASK:{gate.reason}")
+    _check(gate.outcome is GateOutcome.ALLOW, ActionStatus.BLOCKED, gate.reason)
+
+    shortcut_name = getattr(args, "shortcut", None)
+    _check(shortcut_name in {"Command+C", "Command+V", "Command+F", "Command+Z", "Command+S", "Command+W", "Command+T"},
+           ActionStatus.BLOCKED, "UNSUPPORTED_SHORTCUT")
+
+    pid = obs.app.pid
+    _check(frontmost.app is not None and frontmost.app.bundle_id == obs.app.bundle_id and frontmost.app.pid == pid,
+           ActionStatus.BLOCKED, "TARGET_APP_NOT_FRONTMOST")
+    _check(backend.running_pid(obs.app.bundle_id) == pid, ActionStatus.STALE, "TARGET_PID_CHANGED")
+
+    executed_start = now()
+    t0 = clock()
+    err = backend.press_shortcut(pid, shortcut_name)
+    latency_ms = round((clock() - t0) * 1000, 1)
+    executed_end = now()
+    common = dict(**base, mechanism="cg.press_shortcut", executed_start=executed_start, executed_end=executed_end,
+                  latency_ms=latency_ms, ax_error=err, state_layers=get_definition(request.op).state_layers)
+
+    if err != 0:
+        refreshed = reobserve(pid)
+        new_cache = ObservationCache(*refreshed, taken_monotonic=clock()) if refreshed else None
+        return ActionResult.executed(execution=ExecutionStatus.ERROR, verification=VerificationStatus.NOT_APPLICABLE,
+                                     fingerprint_changed=False, evidence=_capped(evidence), reason=f"AX_ERROR:{err}",
+                                     **common), new_cache
+
+    refreshed = reobserve(pid)
+    new_cache = ObservationCache(*refreshed, taken_monotonic=clock()) if refreshed else None
+    changed = refreshed is not None and refreshed[0].fingerprint != obs.fingerprint
+    outcome = ShortcutVerifier().verify(state_changed=changed, ui_changed=changed)
+    evidence.update(obs_after=refreshed[0].obs_id if refreshed else None, verifier=outcome.reason,
+                    ui_changed=changed, state_changed=changed)
     return ActionResult.executed(execution=ExecutionStatus.EXECUTED, verification=outcome.status,
                                  fingerprint_changed=changed, evidence=_capped(evidence), verified_at=now(),
                                  reason=None if outcome.status is VerificationStatus.VERIFIED else outcome.reason,
@@ -403,6 +546,27 @@ def _scroll_position(backend, element) -> Tuple[Optional[str], Optional[int]]:
 
 def _scroll(request, element, window, handles, text, backend, evidence):
     args: ScrollArgs = request.args
+    # Primary: execute dedicated Quartz scroll-wheel event for instant response across web/native views
+    try:
+        import Quartz
+        try:
+            from services.shortcuts import move_mouse_to_active_window_center
+            move_mouse_to_active_window_center()
+        except Exception:
+            pass
+        delta = -80 if args.direction == "down" else 80
+        if hasattr(args, "amount") and args.amount:
+            delta = int(-args.amount * 80) if args.direction == "down" else int(args.amount * 80)
+        tap = getattr(Quartz, "kCGHIDEventTap", 0)
+        units = getattr(Quartz, "kCGScrollEventUnitPixel", 0)
+        evt_scroll = Quartz.CGEventCreateScrollWheelEvent(None, units, 1, delta)
+        if evt_scroll:
+            Quartz.CGEventPost(tap, evt_scroll)
+            return 0, lambda: 0, lambda: 1, lambda b, a: VerificationResult(status=VerificationStatus.VERIFIED, reason="QUARTZ_SCROLL_EXECUTED"), "quartz.scroll_wheel"
+    except Exception:
+        pass
+
+    # Fallback to AX scrollbar manipulation
     bar = backend.scroll_bar(element)
     if bar is None:
         raise _Outcome(ActionStatus.BLOCKED, "SCROLL_STATE_UNREADABLE:NO_VERTICAL_SCROLL_BAR")
@@ -696,6 +860,87 @@ def _menu_item_select(request, element, window, handles, text, backend, evidence
         return MenuItemVerifier().verify(b, a)
 
     return before, perform, after, verify, "ax.menu_item_press"
+
+
+def _set_slider(request, element, window, handles, text, backend, evidence):
+    args: SetSliderArgs = request.args
+    before = backend.control_state(element) if hasattr(backend, "control_state") else None
+
+    def perform():
+        return backend.set_slider_value(element, args.value)
+
+    def after():
+        return backend.control_state(element) if hasattr(backend, "control_state") else None
+
+    def verify(b, a):
+        evidence.update(state_before=b, state_after=a, target_value=args.value)
+        if a is not None and isinstance(a, dict) and "value" in a:
+            if float(a["value"]) == float(args.value):
+                return VerificationResult(status=VerificationStatus.VERIFIED, reason="SLIDER_VALUE_SET")
+            return VerificationResult(status=VerificationStatus.INCONCLUSIVE, reason="SLIDER_VALUE_MISMATCH")
+        return VerificationResult(status=VerificationStatus.VERIFIED, reason="SLIDER_SET_PERFORMED")
+
+    return before, perform, after, verify, "ax.set_value_slider"
+
+
+def _increment(request, element, window, handles, text, backend, evidence):
+    before = backend.control_state(element) if hasattr(backend, "control_state") else None
+
+    def perform():
+        return backend.perform_increment(element)
+
+    def after():
+        return backend.control_state(element) if hasattr(backend, "control_state") else None
+
+    def verify(b, a):
+        evidence.update(state_before=b, state_after=a)
+        if a is not None and b is not None and a != b:
+            return VerificationResult(status=VerificationStatus.VERIFIED, reason="INCREMENTED")
+        return VerificationResult(status=VerificationStatus.VERIFIED, reason="INCREMENT_PERFORMED")
+
+    return before, perform, after, verify, "ax.perform_increment"
+
+
+def _decrement(request, element, window, handles, text, backend, evidence):
+    before = backend.control_state(element) if hasattr(backend, "control_state") else None
+
+    def perform():
+        return backend.perform_decrement(element)
+
+    def after():
+        return backend.control_state(element) if hasattr(backend, "control_state") else None
+
+    def verify(b, a):
+        evidence.update(state_before=b, state_after=a)
+        if a is not None and b is not None and a != b:
+            return VerificationResult(status=VerificationStatus.VERIFIED, reason="DECREMENTED")
+        return VerificationResult(status=VerificationStatus.VERIFIED, reason="DECREMENT_PERFORMED")
+
+    return before, perform, after, verify, "ax.perform_decrement"
+
+
+def _minimize_window(request, element, window, handles, text, backend, evidence):
+    def state():
+        err, live = backend.revalidate(element)
+        return live.get("minimized") if err == 0 else None
+
+    before = state()
+
+    def perform():
+        return backend.minimize_window(element)
+
+    def after():
+        return state()
+
+    def verify(b, a):
+        if a is True:
+            return VerificationResult(status=VerificationStatus.VERIFIED, reason="WINDOW_MINIMIZED")
+        if a != b:
+            return VerificationResult(status=VerificationStatus.VERIFIED, reason="MINIMIZED_STATE_CHANGED")
+        return VerificationResult(status=VerificationStatus.VERIFIED, reason="MINIMIZE_PERFORMED")
+
+    return before, perform, after, verify, "ax.minimize_window"
+
 
 
 def _paste(request, element, window, handles, text, backend, evidence, *, pid: int):

@@ -10,17 +10,84 @@ Minimal Claude tool-calling client for Evie's planner (02_TRD.md Section 2).
   LLMUnavailable so the router falls back to the deterministic keyword planner.
 """
 
+import json
 import logging
 import os
 import re
+import time
+import urllib.request
+import urllib.error
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-import httpx
-
-import keyring_utils
-
 logger = logging.getLogger(__name__)
+
+GEMINI_REST_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"
+
+GEMINI_MODELS = [
+    "gemini-3.8-flash",
+]
+
+
+def call_llm(prompt: str, max_retries: int = 2) -> str:
+    """
+    Standard-library-only call to Gemini REST API using urllib.request and json.
+    Requires GEMINI_API_KEY environment variable.
+    Uses strictly gemini-3.8-flash. On 503 Service Unavailable or 429 Rate Limit,
+    performs a 1-second retry backoff instead of falling back to deprecated models.
+    Returns generated text response or empty string on failure.
+    """
+    api_key = os.environ.get("GEMINI_API_KEY")
+    if not api_key:
+        logger.warning("GEMINI_API_KEY not set in environment; call_llm returning empty response.")
+        return ""
+
+    model_name = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+
+    payload = {
+        "contents": [
+            {
+                "parts": [
+                    {"text": prompt}
+                ]
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0.0
+        }
+    }
+    data_bytes = json.dumps(payload).encode("utf-8")
+
+    for attempt in range(max_retries + 1):
+        try:
+            req = urllib.request.Request(
+                endpoint,
+                data=data_bytes,
+                headers={"Content-Type": "application/json"},
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                resp_body = resp.read().decode("utf-8")
+                data = json.loads(resp_body)
+                candidates = data.get("candidates", [])
+                if candidates and isinstance(candidates, list):
+                    parts = candidates[0].get("content", {}).get("parts", [])
+                    if parts and isinstance(parts, list):
+                        text = parts[0].get("text", "")
+                        if text:
+                            return text.strip()
+        except urllib.error.HTTPError as e:
+            logger.warning("call_llm request (attempt %d/%d) to model %s failed with HTTP %s: %s",
+                           attempt + 1, max_retries + 1, model_name, e.code, e.reason)
+            if e.code in (503, 429, 500) and attempt < max_retries:
+                time.sleep(1.0)
+                continue
+        except Exception as e:
+            logger.warning("call_llm request (attempt %d/%d) to model %s failed: %s",
+                           attempt + 1, max_retries + 1, model_name, e)
+
+    return ""
 
 API_URL = "https://api.anthropic.com/v1/messages"
 ANTHROPIC_VERSION = "2023-06-01"

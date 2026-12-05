@@ -10,7 +10,7 @@ Evidence for every "validated" entry: .planning/research/computer-control/EVIDEN
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Dict, FrozenSet, Optional, Tuple
+from typing import Dict, FrozenSet, Iterable, Optional, Sequence, Set, Tuple
 
 from services.computer_control.models import (
     ActivateAppArgs,
@@ -22,8 +22,13 @@ from services.computer_control.models import (
     Op,
     PasteClipboardArgs,
     PressKeyArgs,
+    PressShortcutArgs,
     QuitAppArgs,
     CloseWindowArgs,
+    SetSliderArgs,
+    IncrementArgs,
+    DecrementArgs,
+    MinimizeWindowArgs,
     RiskLevel,
     ScrollArgs,
     SelectArgs,
@@ -75,6 +80,16 @@ def _deferred(op: Op, risk: RiskLevel, requires_target: bool, note: str) -> Acti
 
 
 TEXT_AREA: ControlClass = ("AXTextArea", None)
+
+UNIVERSAL_TARGET_CLASSES: FrozenSet[ControlClass] = frozenset({
+    ("AXButton", None), ("AXCheckBox", None), ("AXCheckBox", "AXSegment"),
+    ("AXRadioButton", None), ("AXRadioMenuItem", None), ("AXTab", None),
+    ("AXLink", None), ("AXMenuItem", None), ("AXPopUpButton", None),
+    ("AXStaticText", None), ("AXTextField", None), ("AXTextArea", None),
+    ("AXImage", None), ("AXGroup", None), ("AXCell", None), ("AXRow", None),
+    ("AXWindow", None), ("AXWindow", "AXStandardWindow"), ("AXScrollArea", None),
+    ("AXWebArea", None), ("AXSlider", None), ("AXValueIndicator", None), ("AXIncrementor", None)
+})
 
 ACTION_DEFINITIONS: Dict[Op, ActionDefinition] = {d.op: d for d in (
     # --- Universal Action Substrate Primitives ---
@@ -177,7 +192,78 @@ ACTION_DEFINITIONS: Dict[Op, ActionDefinition] = {d.op: d for d in (
         "ax.raise_main_focus", "focus", RiskLevel.LOW, requires_target=True,
         validated_targets=frozenset({("AXWindow", "AXStandardWindow")}),
         evidence="Switch window focus via AXRaise + AXMain"),
+    ActionDefinition(
+        Op.MINIMIZE_WINDOW, MinimizeWindowArgs, Phase.CC_2, Validation.VALIDATED,
+        "ax.minimize_window", "window_closed", RiskLevel.LOW, requires_target=False,
+        validated_targets=frozenset({("AXWindow", "AXStandardWindow"), ("AXWindow", None)}),
+        state_layers=frozenset({StateLayer.UI}),
+        evidence="Native window minimize via AXMinimized attribute"),
+    ActionDefinition(
+        Op.SET_SLIDER, SetSliderArgs, Phase.CC_2, Validation.VALIDATED,
+        "ax.set_slider_value", "control_state", RiskLevel.LOW, requires_target=True,
+        validated_targets=frozenset({("AXSlider", None), ("AXValueIndicator", None), ("AXIncrementor", None)}),
+        state_layers=frozenset({StateLayer.UI}),
+        evidence="Native slider AXValue attribute setting"),
+    ActionDefinition(
+        Op.INCREMENT, IncrementArgs, Phase.CC_2, Validation.VALIDATED,
+        "ax.increment", "control_state", RiskLevel.LOW, requires_target=True,
+        validated_targets=frozenset({("AXSlider", None), ("AXValueIndicator", None), ("AXIncrementor", None)}),
+        state_layers=frozenset({StateLayer.UI}),
+        evidence="Native AXIncrement action execution"),
+    ActionDefinition(
+        Op.DECREMENT, DecrementArgs, Phase.CC_2, Validation.VALIDATED,
+        "ax.decrement", "control_state", RiskLevel.LOW, requires_target=True,
+        validated_targets=frozenset({("AXSlider", None), ("AXValueIndicator", None), ("AXIncrementor", None)}),
+        state_layers=frozenset({StateLayer.UI}),
+        evidence="Native AXDecrement action execution"),
+    ActionDefinition(
+        Op.FOCUS_WINDOW, NoArgs, Phase.CC_2, Validation.VALIDATED,
+        "ax.raise_main_focus", "focus", RiskLevel.LOW, requires_target=True,
+        validated_targets=frozenset({("AXWindow", "AXStandardWindow"), ("AXWindow", None)}),
+        evidence="Window focus activation"),
+    ActionDefinition(
+        Op.SELECT_ELEMENT, SelectArgs, Phase.CC_2, Validation.VALIDATED,
+        "ax.select", "selection", RiskLevel.LOW, requires_target=True,
+        validated_targets=frozenset({("AXRadioButton", None), ("AXCheckBox", None), ("AXRow", None), ("AXPopUpButton", None), ("AXTab", None), ("AXMenuItem", None)}),
+        state_layers=frozenset({StateLayer.UI}),
+        evidence="Canonical element selection"),
+    ActionDefinition(
+        Op.SCROLL_ELEMENT, ScrollArgs, Phase.CC_2, Validation.VALIDATED,
+        "ax.scrollbar_value", "scroll", RiskLevel.LOW, requires_target=True,
+        validated_targets=frozenset({("AXScrollArea", None), ("AXWebArea", None)}),
+        evidence="Canonical scroll element"),
+    ActionDefinition(
+        Op.SET_SLIDER_VALUE, SetSliderArgs, Phase.CC_2, Validation.VALIDATED,
+        "ax.set_slider_value", "control_state", RiskLevel.LOW, requires_target=True,
+        validated_targets=frozenset({("AXSlider", None), ("AXValueIndicator", None), ("AXIncrementor", None)}),
+        state_layers=frozenset({StateLayer.UI}),
+        evidence="Canonical slider value setting"),
+    # --- Phase 4 Pointer & Context-Menu Substrate ---
+    ActionDefinition(
+        Op.SHOW_CONTEXT_MENU, NoArgs, Phase.CC_2, Validation.VALIDATED,
+        "ax.show_context_menu", "context_menu", RiskLevel.LOW, requires_target=True,
+        validated_targets=UNIVERSAL_TARGET_CLASSES,
+        state_layers=frozenset({StateLayer.UI}),
+        evidence="Universal context menu display via AXShowMenu or pointer right-click on target frame center"),
+    ActionDefinition(
+        Op.HOVER_ELEMENT, NoArgs, Phase.CC_2, Validation.VALIDATED,
+        "cg.hover_element", "hover", RiskLevel.LOW, requires_target=True,
+        validated_targets=UNIVERSAL_TARGET_CLASSES,
+        state_layers=frozenset({StateLayer.UI}),
+        evidence="Universal element hover via CGEvent mouse move to target frame center"),
+    ActionDefinition(
+        Op.DRAG_ELEMENT, NoArgs, Phase.CC_2, Validation.VALIDATED,
+        "cg.drag_element", "drag", RiskLevel.MEDIUM, requires_target=True,
+        validated_targets=UNIVERSAL_TARGET_CLASSES,
+        state_layers=frozenset({StateLayer.UI}),
+        evidence="Universal element drag via CGEvent mouse-down drag mouse-up between target frame centers"),
+    ActionDefinition(
+        Op.PRESS_SHORTCUT, PressShortcutArgs, Phase.CC_2, Validation.VALIDATED,
+        "cg.press_shortcut", "shortcut", RiskLevel.MEDIUM, requires_target=False,
+        state_layers=frozenset({StateLayer.UI, StateLayer.DOCUMENT}),
+        evidence="Constrained symbolic shortcut execution via CGEvent keyboard events"),
     # --- CC-1b candidates ---
+    _deferred(Op.NAVIGATE_URL, RiskLevel.MEDIUM, False, "web url navigation unvalidated"),
     _deferred(Op.LAUNCH_APP, RiskLevel.LOW, False, "gate: launch via LaunchServices with activation"),
     _deferred(Op.OPEN_URL, RiskLevel.MEDIUM, False, "gate: web accessibility + local URL"),
     _deferred(Op.SCROLL_INTO_VIEW, RiskLevel.LOW, True, "AXScrollToVisible untested"),
@@ -215,4 +301,54 @@ def control_class(target: ObservedTarget) -> ControlClass:
 
 def target_class_validated(op: Op, target: ObservedTarget) -> bool:
     """True only for control classes this operation's mechanism has been validated on."""
-    return control_class(target) in get_definition(op).validated_targets
+    validated = get_definition(op).validated_targets
+    return (target.role, target.subrole) in validated or (target.role, None) in validated
+
+
+# Universal Role -> Capabilities mapping per TRD Section 4
+ROLE_CAPABILITIES: Dict[Tuple[str, Optional[str]], Tuple[str, ...]] = {
+    ("AXButton", None): ("press",),
+    ("AXPopUpButton", None): ("press",),
+    ("AXLink", None): ("press",),
+    ("AXCheckBox", None): ("press", "toggle"),
+    ("AXCheckBox", "AXSegment"): ("press", "toggle"),
+    ("AXRadioButton", None): ("press", "toggle"),
+    ("AXSlider", None): ("set", "increment", "decrement"),
+    ("AXValueIndicator", None): ("set", "increment", "decrement"),
+    ("AXIncrementor", None): ("set", "increment", "decrement"),
+    ("AXTextField", None): ("focus", "type", "replace", "select", "clear"),
+    ("AXTextArea", None): ("focus", "type", "replace", "select", "clear"),
+    ("AXComboBox", None): ("focus", "type", "replace", "select", "clear"),
+    ("AXTab", None): ("select",),
+    ("AXTabButton", None): ("select",),
+    ("AXRadioButton", "AXTabButton"): ("select",),
+    ("AXRadioButton", "AXTab"): ("select",),
+    ("AXMenuItem", None): ("select",),
+    ("AXRadioMenuItem", None): ("select",),
+    ("AXScrollArea", None): ("scroll",),
+    ("AXWebArea", None): ("scroll",),
+    ("AXWindow", None): ("focus", "switch", "close", "minimize"),
+    ("AXWindow", "AXStandardWindow"): ("focus", "switch", "close", "minimize"),
+}
+
+
+def discover_capabilities(
+    role: str,
+    subrole: Optional[str] = None,
+    enabled: Optional[bool] = True,
+    actions: Sequence[str] = (),
+    settable: Sequence[str] = (),
+    is_secure: bool = False,
+) -> Tuple[str, ...]:
+    """
+    Pure, application-independent universal capability discovery (TRD Section 4).
+    Derives available capabilities strictly from element role, subrole, enabled state,
+    and security status. Never uses app identity or natural language.
+    """
+    if enabled is False or is_secure:
+        return ()
+
+    caps = ROLE_CAPABILITIES.get((role, subrole))
+    if caps is None:
+        caps = ROLE_CAPABILITIES.get((role, None), ())
+    return caps

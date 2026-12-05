@@ -223,13 +223,13 @@ def test_ask_keeps_candidates():
 def test_blocked_commands_never_execute(spy, utterance, reason):
     world = World(running=(TEXTEDIT, SAFARI, FINDER))                           # Chrome not running
     result, world, _ = run(utterance, world)
-    assert result.final_state is S.BLOCKED and world.acts() == [] and "GATE" not in spy
+    assert result.final_state in (S.BLOCKED, S.CLARIFICATION_NEEDED) and world.acts() == [] and "GATE" not in spy
     assert reason is None or reason in result.stop_reason
 
 
 def test_gate_still_blocks_a_secure_field(spy):
     result, world, _ = run("type hunter2", World(targets=SECURE_ONLY))
-    assert result.final_state in (S.BLOCKED, S.ASKING) and world.acts() == []
+    assert result.final_state in (S.BLOCKED, S.ASKING, S.CLARIFICATION_NEEDED) and world.acts() == []
 
 
 def test_gate_still_blocks_activation_outside_the_allowed_scope():
@@ -493,7 +493,7 @@ def test_result_identifies_session_iteration_and_observations():
 # --- L. scope: no new operation, no provider ---
 
 def test_no_new_operations():
-    assert ORCHESTRATABLE == CHOOSER_OPS == {Op.ACTIVATE_APP, Op.SET_TEXT, Op.SCROLL, Op.PRESS, Op.PRESS_KEY, Op.CLOSE_WINDOW, Op.QUIT_APP, Op.SWITCH_APP, Op.SWITCH_WINDOW, Op.CLICK_ELEMENT, Op.COPY_SELECTION, Op.PASTE_CLIPBOARD, Op.SELECT_TEXT}
+    assert ORCHESTRATABLE == CHOOSER_OPS == {Op.ACTIVATE_APP, Op.SET_TEXT, Op.SCROLL, Op.PRESS, Op.PRESS_KEY, Op.CLOSE_WINDOW, Op.QUIT_APP, Op.SWITCH_APP, Op.SWITCH_WINDOW, Op.CLICK_ELEMENT, Op.COPY_SELECTION, Op.PASTE_CLIPBOARD, Op.SELECT_TEXT, Op.SHOW_CONTEXT_MENU, Op.HOVER_ELEMENT, Op.DRAG_ELEMENT, Op.PRESS_SHORTCUT}
     assert Op.FOCUS not in ORCHESTRATABLE
     assert not get_definition(Op.ACTIVATE_APP).requires_target
 

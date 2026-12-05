@@ -1,64 +1,44 @@
 # Evie — Product Requirements Document (PRD)
-*Revision 2 — updated against real implementation status (Antigravity/ChatGPT build), post voice-control decision*
+*Revision 3 — FINAL for this build cycle. This supersedes Revision 2's voice-control section entirely. No further architectural pivots are planned; from here, changes should be implementation detail within this design, not redesigns of it.*
 
 ## 1. Vision
-Evie is a personal, dashboard-first assistant that continuously monitors a user's GitHub activity, Gmail inbox, and account security, surfaces what matters without being asked, and lets the user act on findings — including by voice — without ever taking silent or irreversible action. Security monitoring is one capability of Evie, not the entire identity of the product.
+Evie is a personal, dashboard-first assistant that (a) monitors GitHub and Gmail for security exposure, and (b) lets the user operate their Mac entirely by voice, including inside arbitrary applications, through a Universal GUI Control Engine rather than per-application code. Taz (Pi Zero 2 W) is the physical embodiment, showing a live status indicator so the user always knows what Evie is doing.
 
-## 2. Problem Statement
-- Developers leak API keys/credentials in code without noticing.
-- Personal accounts appear in breaches for months before the owner finds out.
-- Files/calendar events get shared more publicly than intended.
-- Inboxes accumulate important, promotional, and phishing mail with no automatic triage.
-- Acting on any of this (revoking a key, enabling 2FA) still requires manually navigating multiple dashboards.
-- There is no single, conversational, personal-scale tool unifying detection *and* response.
+## 2. The Architectural Correction (why Revision 3 exists)
+Testing exposed a real pattern: application open/close/switch/quit works reliably; in-application control ("press 7," "click the camera button") does not. The team's own diagnosis, confirmed here, is correct: **the problem is not Calculator or Photo Booth — it is that the semantic-observation-to-action pipeline is not yet reliably connected for arbitrary UI elements.** The fix is a Universal GUI Control Engine: one generic pipeline that understands any accessible macOS UI, not a library of per-application handlers. See TRD for the full architecture.
 
-## 3. Target User
-A single technical individual (the builder). Single-tenant by design for the current build. Multi-user/GitHub App distribution is a documented future direction, not a current requirement (see Section 9).
+**Hard rule, stated once and binding for the remainder of this build:** do not write application-specific code (`CalculatorController`, `PhotoBoothController`, `if app == "Finder"`, `if phrase == "press 7"`, etc.) for any reason. If an application doesn't work, the fix is in the universal observer, resolver, or capability engine — never a special case for that application.
 
-## 4. Scope Strategy: Full Evie vs. GCSP Submission
-One codebase, one running system. The GCSP submission is the security-facing subset of it:
-- **GCSP-presented scope (final, locked):** GitHub monitoring, Gmail monitoring, voice-controlled security incident response, speaker verification gate, Taz (Pi Zero) as the physical embodiment of all of the above.
-- **Explicitly deferred, not abandoned:** DRS (research/decision support), personality/tone/humor layer, full "Jarvis" conversational mode, Taz-on-Pi-4 upgrade. These exist as foundational code already (DRS module, tone config) but are not part of the current push.
-- **Why:** running two systems would double cost and duplicate the memory/intelligence infrastructure both need. The current implementation already reflects this — DRS and tone modules exist in code but are intentionally paused per the team's own status report.
-
-## 5. Final GCSP Feature Set (locked)
+## 3. Final Feature Set (locked)
 | # | Feature | Status |
 |---|---|---|
-| 1 | GitHub monitoring (secret scanning, activity, PRs, webhooks) | Live, implemented, needs performance/scale work |
-| 2 | Gmail monitoring (classification + phishing, Laya-assisted) | Live, classification implemented; Laya integration and phishing/spam separation pending |
-| 3 | Voice-controlled security incident response (tool-calling based) | Not yet built — this pass defines it |
-| 4 | Speaker verification gate before sensitive voice actions | Not yet built |
-| 5 | Taz (Pi Zero) as physical embodiment | Hardware in hand; software integration pending, depends on 3–4 |
+| 1 | GitHub monitoring (secret scanning, activity, webhooks) | Built, stable |
+| 2 | Gmail monitoring (classification, Laya-assisted phishing) | Built, Laya integration + phishing/spam separation pending |
+| 3 | Universal voice-driven GUI control (open, close, click, type, scroll, select, multi-step goals, on any accessible app) | Strong foundation exists (security, IPC, signed execution, planner, safety gate); universal semantic layer is the current work |
+| 4 | Speaker verification gate before sensitive actions | Built |
+| 5 | Taz (Pi Zero 2 W): wake-word start/stop, far-field mic, spoken replies, and a real-time status display (see Section 6) | Hardware in hand; software integration is the next hardware milestone |
 
-## 6. Product Philosophy (carried over from team's own status report — these are now binding product principles)
-1. **Dashboard first.** Evie tells the user what matters without requiring a question.
-2. **Chat/voice second.** Used for exploration and specific requests, not as the only way to understand system state.
-3. **Grounded answers.** Never invent information; always answer from retrieved data.
-4. **Incremental processing.** Never rescan unchanged data — process deltas only.
-5. **Event-driven monitoring.** React to webhooks/events, not just manual sync.
-6. **Safe actions.** All sensitive actions follow Propose → Confirm → Execute. Voice actions additionally require speaker verification before execution.
-7. **Local-first.** Credentials and data stay on the user's system wherever practical.
-8. **Cost-conscious intelligence.** A small/cheap model determines what data is needed; only that data is retrieved and passed to the model generating the final answer. Never send the whole database as context.
-9. **Structured presentation.** UI renders cards/tables/badges, not raw text dumps.
+Deferred, unchanged from Revision 2: DRS, personality/humor/RL layer, Taz-on-Pi-4 upgrade, multilingual voice (documented as a strong future research direction, not current scope).
 
-## 7. Non-Goals (unchanged, reconfirmed)
-- Public multi-tenant deployment in the current phase.
-- Social media integration.
-- Any "infallible final answer" framing (applies to DRS, when resumed).
-- Any voice-command execution without going through the tool-calling + allow-boundary + speaker-verification pipeline (see TRD Section 5).
-- Real-time (webhook) GitHub delivery to a public endpoint — acknowledged as blocked by localhost during development; not the current priority.
+## 4. Product Philosophy (unchanged, reconfirmed)
+Dashboard first. Voice/chat second. Grounded answers. Incremental processing. Event-driven monitoring. Safe actions via Propose→Confirm→Execute, with speaker verification added for sensitive voice actions. Local-first. Cost-conscious intelligence. Structured presentation.
 
-## 8. Success Criteria (updated)
-- Dashboard answers "what's happening right now" without the user asking a question.
-- Security score is canonical — one calculation, consistent across dashboard, chat, and briefing (currently a known bug, see Acceptance Criteria).
-- GitHub sync processes deltas, not full rescans, and scales toward hundreds/thousands of repos without a proportional time increase.
-- A voice command such as "revoke that leaked key" or "enable 2FA on my GitHub" is understood in free-form phrasing (not fixed phrases), routed through a tool-calling LLM, and only executes after passing the allow-boundary and, for sensitive actions, speaker verification.
-- Total recurring cost stays near-zero (small/cheap model calls only; no continuous audio-streaming API).
+**New principle, added this revision:** *Natural language is open-ended; the set of things Evie can decide between at each step is always small and explicit.* This is the single idea that fixes both reliability (the model can't fail at something it was never asked to freely improvise) and speed/cost (choosing one of a short list is fast and cheap; writing free text is not). See TRD Section 3.
 
-## 9. Roadmap / Deferred Work (explicitly out of current scope, tracked for later)
-- GitHub App distribution model replacing personal access tokens (needed before any real multi-user onboarding; PAT remains fine for personal/dev use).
-- Gmail multi-user OAuth verification (Google's sensitive-scope review process) — realistic given the extended April–June submission timeline, but not started yet.
-- DRS resumption, personality/tone layer, full conversational "ask anything" mode.
-- Taz on Raspberry Pi 4, far-field microphone upgrade.
-- **Hands-free computer control (separate capability track).** Hands-free Mac control through natural language, for users who cannot or prefer not to use a keyboard or mouse. It is specified in `07_Computer_Control.md`. Phase CC-1a is a bounded native-macOS foundation: validated mechanisms only, a code-owned safety gate, no destructive actions. It is **not** part of the locked GCSP feature set in Section 5. Whether it is presented as part of GCSP is an open decision.
-- True LLM tool-use architecture extended to the full chatbot (currently partially built for voice; chat still uses an intent router — see TRD Section 3).
+## 5. Why This Is Still Secure Cyberspace
+Unchanged from the prompt-injection discussion: an agent that can click and type on a user's behalf is an attack surface. Evie's defense-in-depth — untrusted on-screen/email content never treated as instructions, a code-owned safety gate the model cannot override, speaker verification before sensitive actions, signed production execution, redacted audit logging — is the security contribution. The Universal GUI Control Engine doesn't change this; it makes the capability the defense is protecting more powerful, which makes the defense more necessary and more worth presenting, not less relevant.
+
+## 6. Taz Status Indicator (new, this revision)
+The user's real problem — issuing a command, waiting, and only then discovering via the dashboard that "I did nothing" happened — is a feedback-latency problem, not a capability problem. Fix: surface Evie's internal state live, in color, on the display Taz already has.
+- **No new hardware required.** The 1.44" display already planned for Taz renders a full-screen color fill for the current state. This is a software change to what's already being built, not an additional component.
+- States and colors are specified in the UI/UX document (Section 5) and map directly onto states the Goal Orchestrator already tracks internally (observe → plan → execute → verify) — this is surfacing existing internal state, not building new state tracking.
+
+## 7. Success Criteria (Revision 3)
+- A previously untested, ordinary native macOS application can have its buttons, checkboxes, text fields, and tabs operated by voice **without any new code being written for that application** (the Level 10 milestone from the team's own report — this is the real finish line, not any single app working).
+- A synthetic, fake UI (not a real application) can be fully operated by voice — proving the engine, not a memorized app.
+- "Press 7" in Calculator, "click the shutter button" in Photo Booth, and an equivalent action in an application never tested during development all succeed through the same code path.
+- The Taz display changes color within the same interaction cycle as each internal state transition — the user is never left wondering if Evie is working.
+- A prompt-injection test (malicious instruction embedded in on-screen/email content) is blocked and logged, not executed.
+
+## 8. Explicitly Out of Scope (reconfirmed, unchanged)
+Public multi-tenant deployment, social media integration, any "infallible answer" framing, unrestricted shell/AppleScript execution, multilingual voice (documented as future research), Taz running any part of the reasoning/execution pipeline itself (it is sensors + display + audio I/O only — see TRD Section 7).

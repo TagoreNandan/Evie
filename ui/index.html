@@ -10,6 +10,12 @@
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
+  <!-- Real-Time Floating Transcript Pill Overlay (Top-Center Anchored) -->
+  <div id="transcriptPillOverlay" class="transcript-pill-overlay hidden">
+    <div class="pill-status-dot"></div>
+    <span id="pillTranscriptText" class="pill-transcript-text">Listening...</span>
+  </div>
+
   <div class="app-container">
     <!-- Header -->
     <header class="app-header">
@@ -165,6 +171,20 @@
             </div>
           </div>
 
+        </div>
+
+        <!-- Diagnostic Event Log Card -->
+        <div class="card timeline-card" id="eventLogCard" style="margin-top: 16px;">
+          <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
+            <h3>📋 Diagnostic Command Event Log</h3>
+            <div>
+              <span class="badge-neutral" id="eventLogCount">0 Events</span>
+              <button class="btn btn-outline btn-xs" onclick="fetchEventsLog()" style="margin-left: 8px;">Refresh Log</button>
+            </div>
+          </div>
+          <div class="timeline-list" id="diagnosticEventLog" style="max-height: 320px; overflow-y: auto; font-family: monospace; font-size: 0.85rem;">
+            <p class="empty-state">No diagnostic events recorded yet.</p>
+          </div>
         </div>
 
         <!-- Dashboard Timeline / Recent Activity Card -->

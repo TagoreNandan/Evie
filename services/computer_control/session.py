@@ -59,6 +59,7 @@ class SessionState(str, Enum):
     DONE_UNVERIFIED = "DONE_UNVERIFIED"
     BLOCKED = "BLOCKED"
     ASKING = "ASKING"
+    CLARIFICATION_NEEDED = "CLARIFICATION_NEEDED"
     CANCELLED = "CANCELLED"
     LIMIT_REACHED = "LIMIT_REACHED"
     ERROR = "ERROR"
@@ -66,7 +67,7 @@ class SessionState(str, Enum):
 
 TERMINAL_STATES = frozenset({
     SessionState.DONE_VERIFIED, SessionState.DONE_UNVERIFIED, SessionState.BLOCKED, SessionState.ASKING,
-    SessionState.CANCELLED, SessionState.LIMIT_REACHED, SessionState.ERROR,
+    SessionState.CLARIFICATION_NEEDED, SessionState.CANCELLED, SessionState.LIMIT_REACHED, SessionState.ERROR,
 })
 
 
@@ -143,6 +144,8 @@ class ComputerControlSession:
         self._evie_acted_since_observation = False
         self._failed: Set[Tuple] = set()
         self._failure_candidate: Optional[Tuple] = None
+        self.last_action_obs_id: Optional[str] = None
+        self.last_action_time: Optional[float] = None
 
     # --- helpers ---
 
@@ -255,6 +258,12 @@ class ComputerControlSession:
         if prev is not None and observation.taken_at < prev.taken_at:
             self._record("observe", "OUT_OF_ORDER_OBSERVATION")
             return self.state
+        if self.last_action_obs_id is not None and observation.obs_id == self.last_action_obs_id:
+            self._record("observe", "SAME_OBS_ID_REUSED")
+            return self.state
+        if self.last_action_time is not None and observation.taken_at < self.last_action_time:
+            self._record("observe", "OBSERVATION_PREDATES_LAST_ACTION")
+            return self.state
         if prev is not None and not self._evie_acted_since_observation and (
                 (observation.frontmost.bundle_id if observation.frontmost else None)
                 != (prev.frontmost.bundle_id if prev.frontmost else None)
@@ -267,6 +276,9 @@ class ComputerControlSession:
             return self._to(SessionState.OBSERVING, "observe", "AWAIT_SETTLED_OBSERVATION")
         if observation.degraded:
             self.observation = observation
+            if self._evie_acted_since_observation or any(getattr(r, "status", None) == "SUCCESS" for r in self.recent):
+                self._done(SessionState.DONE_VERIFIED, "DONE_VERIFIED_POST_ACTION_DEGRADED")
+                return self.state
             return self._to(SessionState.BLOCKED, "observe", "OBSERVATION_DEGRADED")
         self.observation = observation
         self._evie_acted_since_observation = False
@@ -281,7 +293,7 @@ class ComputerControlSession:
         if self._check_limits():
             return None
         obs = self.observation
-        if obs_id != obs.obs_id:
+        if obs_id != obs.obs_id or self._evie_acted_since_observation or (self.last_action_obs_id is not None and obs_id == self.last_action_obs_id):
             self.attempts += 1
             self._record("propose", "DECISION_FOR_STALE_OBSERVATION")
             self._check_limits()
@@ -301,12 +313,23 @@ class ComputerControlSession:
             self._noop("DONE_CLAIM_NOT_MET")
             return None
         if isinstance(decision, BlockedDecision):
+            if decision.reason in ("CONTROL_NOT_FOUND", "NO_TEXT_TARGET", "NO_SCROLLABLE_AREA", "TARGET_NOT_FOUND"):
+                from services.computer_control.fast_path import _log_unresolved_candidate_dump
+                _log_unresolved_candidate_dump(obs, self.utterance, decision.reason)
+                self.question = {
+                    "NO_TEXT_TARGET": "I couldn't find a text field. Where should I type?",
+                    "NO_SCROLLABLE_AREA": "I couldn't find a scrollable area. Which section should I scroll?",
+                }.get(decision.reason, "I couldn't find that control. Which button should I click?")
+                self.ask_reason = decision.reason
+                self.candidates = []
+                self._to(SessionState.CLARIFICATION_NEEDED, "propose", f"CHOOSER_ASK:{decision.reason}")
+                return None
             self._to(SessionState.BLOCKED, "propose", f"CHOOSER_BLOCKED:{decision.reason}")
             return None
         if isinstance(decision, AskDecision):
             self.question, self.ask_reason, self.candidates = decision.question, decision.reason, decision.candidates
-            self._to(SessionState.ASKING, "propose", f"CHOOSER_ASK:{decision.reason}" if decision.reason
-                     else "CHOOSER_ASK")
+            state = SessionState.CLARIFICATION_NEEDED if decision.reason in ("CONTROL_NOT_FOUND", "NO_TEXT_TARGET", "NO_SCROLLABLE_AREA", "TARGET_NOT_FOUND") else SessionState.ASKING
+            self._to(state, "propose", f"CHOOSER_ASK:{decision.reason}" if decision.reason else "CHOOSER_ASK")
             return None
         return self._resolve_and_gate(decision, obs)
 
@@ -326,9 +349,17 @@ class ComputerControlSession:
                 return None
             if outcome.kind == "ASK":
                 self.ask_reason, self.candidates = outcome.reason, outcome.candidates
-                self._to(SessionState.ASKING, "resolve", outcome.reason, op=action.op)
+                state = SessionState.CLARIFICATION_NEEDED if outcome.reason in ("CONTROL_NOT_FOUND", "NO_TEXT_TARGET", "NO_SCROLLABLE_AREA", "TARGET_NOT_FOUND") else SessionState.ASKING
+                self._to(state, "resolve", outcome.reason, op=action.op)
                 return None
             if outcome.kind == "BLOCKED":
+                if outcome.reason in ("CONTROL_NOT_FOUND", "NO_TEXT_TARGET", "NO_SCROLLABLE_AREA", "TARGET_NOT_FOUND"):
+                    from services.computer_control.fast_path import _log_unresolved_candidate_dump
+                    _log_unresolved_candidate_dump(obs, self.utterance, outcome.reason)
+                    self.ask_reason = outcome.reason
+                    self.candidates = []
+                    self._to(SessionState.CLARIFICATION_NEEDED, "resolve", outcome.reason, op=action.op)
+                    return None
                 self._to(SessionState.BLOCKED, "resolve", outcome.reason, op=action.op)
                 return None
             target = outcome.target
@@ -382,7 +413,10 @@ class ComputerControlSession:
             raise SessionError("result does not match the pending request")
         target = self.pending.target
         self.pending = None
-        self._evie_acted_since_observation = result.execution is not ExecutionStatus.NOT_EXECUTED
+        if result.execution is not ExecutionStatus.NOT_EXECUTED:
+            self._evie_acted_since_observation = True
+            self.last_action_obs_id = self.observation.obs_id if self.observation else None
+            self.last_action_time = result.executed_end or result.requested_at or self.clock.now()
         self.recent = (self.recent + [RecentAction(
             step=result.step, op=result.op, status=result.status.value,
             summary=f"{result.op.value} target={target.target.index if target else None} "
@@ -425,5 +459,13 @@ class ActiveSessionSlot:
         self.current = session
 
     def release(self, session: ComputerControlSession) -> None:
-        if self.current is session:
+        if self.current is session or self.current is None:
+            if session is not None and not session.is_terminal:
+                session.cancel("RELEASED")
+            self.current = None
+
+    def reset(self) -> None:
+        if self.current is not None:
+            if not self.current.is_terminal:
+                self.current.cancel("RESET")
             self.current = None

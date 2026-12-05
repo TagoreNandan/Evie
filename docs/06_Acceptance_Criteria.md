@@ -1,73 +1,45 @@
 # Evie — Acceptance Criteria & Test Plan
-*Revision 2 — includes fixes for bugs actually found in testing, plus new voice/speaker-verification criteria*
+*Revision 3 — FINAL. Adds the Universal GUI Control Engine's ten-level milestone ladder as the binding success definition, plus the Taz status indicator criteria. Revision 2's GitHub/Gmail/security-score/calendar criteria are unchanged and not reproduced here.*
 
-## 1. Canonical Security Score
-- [x] Dashboard, chat, and briefing all display the identical score and grade for the same underlying state (regression test for the observed 0/100-vs-211-findings bug). *(Evidence: `tests/test_canonical_security_score.py` `test_all_surfaces_report_identical_canonical_score` passed.)*
-- [x] A genuine score of `0` displays as `0`, never silently replaced with `100` (regression test for the `score || 100` bug). *(Evidence: `tests/test_canonical_security_score.py` `test_zero_score_is_preserved_on_every_surface` and `test_frontend_uses_canonical_grade_and_explicit_null_checks` passed.)*
-- [x] Score recalculates immediately after any finding is created or resolved. *(Evidence: `tests/test_canonical_security_score.py` `test_webhook_secret_finding_creation_recomputes_score` and `test_resolve_endpoint_recomputes_score` passed.)*
+## 1. The Ten-Level Ladder (binding definition of "the universal engine works")
+Test against the **synthetic UI fixtures** first at every level; real applications confirm afterward.
 
-## 2. GitHub Secret Scanner
-- [ ] A known fake AWS-format key in a new commit is flagged within one sync/webhook cycle.
-- [ ] A commit with no secrets produces zero findings.
-- [ ] A previously-scanned commit SHA (in `github_scanned_commits`) is never rescanned.
-- [ ] Marking a finding false-positive prevents re-flagging on the same file/line.
-- [ ] Historical/resolved findings are never displayed as current/open findings (regression test for the earlier bug where this was conflated).
+- [ ] **Level 1:** A generic button (synthetic, unlabeled application) responds to "click it" / "press it" / a direct reference to its label.
+- [ ] **Level 2:** A generic checkbox can be toggled by voice, and its resulting state (checked/unchecked) is verified, not assumed.
+- [ ] **Level 3:** A generic text field can be focused and typed into, with the typed content correctly extracted from the transcript.
+- [ ] **Level 4:** A generic selection control (radio button, list item) can be selected by voice.
+- [ ] **Level 5:** A generic menu can be opened and an item within it selected.
+- [ ] **Level 6:** A generic tab control can be switched by voice reference to the tab's label.
+- [ ] **Level 7:** A generic scrollable container responds correctly to "scroll down," including when multiple scroll regions exist and disambiguation is needed.
+- [ ] **Level 8:** Relational references ("the button next to Save," "the second item," "the checkbox under notifications") resolve correctly using position/order data, not guesswork.
+- [ ] **Level 9:** A multi-step goal ("open Settings, then enable notifications, then close the window") completes via sequential observe→act→verify cycles without per-step hand-holding.
+- [ ] **Level 10 — the real finish line:** An application never seen during development is given a voice command referencing one of its UI elements, and it succeeds **with zero new code written for that application.**
 
-## 3. GitHub Sync Performance
-- [x] Re-running sync with zero repository changes completes in near-zero time (delta check only, no rescanning). *(Evidence: `tests/test_incremental_monitoring_and_router.py` `test_github_incremental_skip_and_webhook` passed.)*
-- [x] A sync where 3 of N repos changed processes only those 3, not all N. *(Evidence: `services/github_intelligence.py` `last_pushed_at` timestamp delta skip & `tests/test_incremental_monitoring_and_router.py` passed.)*
-- [ ] Webhook delivery is rejected if HMAC signature is invalid.
-- [ ] A duplicate webhook delivery ID is not processed twice.
+## 2. Diagnostic Requirement (addresses the team's own "we haven't completed root-cause tracing" gap)
+- [ ] For any failed command, `gui_control_steps` (see Backend Schema) can be queried to identify exactly which stage failed: observer didn't surface the element, resolver picked the wrong candidate, gate blocked it, or verification incorrectly reported failure. "It didn't work" must always be traceable to one of these four, not left as an unknown.
 
-## 4. Gmail Classification
-- [x] Phishing and promotional/spam classification are produced by two distinct checks — a promotional email is never returned as a phishing alert or vice versa. *(Evidence: `tests/test_gmail_phase_a.py` `test_promotional_email_remains_promotional_and_not_automatically_phishing` passed.)*
-- [x] Laya's `noul` primitive is used as first-pass phishing classification; results below the confidence threshold are escalated to the LLM classifier, not trusted directly. *(Evidence: `tests/test_gmail_phase_a.py` `test_laya_available_path` and `test_low_confidence_escalation` passed.)*
-- [x] A `phishing_alert` result always displays with clear "heuristic, not proof" framing in the UI. *(Evidence: `ui/index.html` line 109 notice tag and `tests/test_dashboard_state_phase_c.py` passed.)*
-- [x] A message already seen in a prior sync (per `gmail_sync_checkpoints`) is not re-downloaded/re-classified from scratch. *(Evidence: `tests/test_gmail_phase_a.py` `test_checkpoint_creation_and_reuse` and `test_only_new_history_changes_processed` passed.)*
+## 3. Regression Guards (confirm existing wins stay working while building the universal layer)
+- [ ] Application open/activate/switch/close/quit continue to work exactly as before — the universal engine changes must not regress the already-solid lifecycle control.
+- [ ] Typing into a focused field continues to work.
+- [ ] Protecting Evie itself from being quit continues to work.
+- [ ] The voice session serialization fix holds — a failed command still does not kill the active session.
+- [ ] 1,772+ existing tests continue to pass; new tests are additive.
 
-## 5. Calendar & Gmail Cleanup (Propose/Confirm pattern)
-- [ ] A calendar or cleanup proposal is never executed without explicit confirmation.
-- [ ] An unconfirmed proposal expires after its defined window (15 minutes for calendar) and cannot be confirmed afterward.
-- [ ] Concurrent confirmation attempts on the same proposal are handled atomically (only one succeeds).
+## 4. Bounded Observation
+- [ ] A candidate list sent to the Action Selector never includes disabled, invisible, or purely decorative elements.
+- [ ] A browser with a large page never causes an oversized/slow observation payload — bounding and prioritization (TRD Section 5) keep the candidate list small regardless of page size.
+- [ ] Re-observation after every action is confirmed to occur (not skipped for performance reasons) via the `gui_control_steps` log.
 
-## 6. Tool-Calling Router (new)
-- [x] A free-form message not matching any previously hardcoded phrase is still correctly routed to the right tool (e.g., "get rid of that leaked key from yesterday" resolves to `resolve_finding` with the correct finding ID). *(Evidence: `tests/test_tool_calling.py` `test_free_form_message_reaches_correct_tool_with_finding_id` passed.)*
-- [x] The model never executes an action outside the `tool_registry` — attempting to coax it into an undefined action results in no execution and a clear rejection. *(Evidence: `tests/test_tool_calling.py` `test_unregistered_llm_tool_is_rejected` and `test_tool_without_registry_row_is_rejected` passed.)*
-- [x] The same router produces consistent tool selection whether invoked from chat or from voice, for equivalent phrasing. *(Evidence: `tests/test_tool_calling.py` `test_chat_and_voice_use_the_same_router` and `test_llm_tool_selection_is_identical_for_chat_and_voice` passed.)*
+## 5. Safety (applies universally now, not just to security tools)
+- [ ] A high-risk action (e.g. one resolved to a destructive-sounding capability on a sensitive element) requires both confirmation and speaker verification, regardless of which application it's in.
+- [ ] A prompt-injection test case — on-screen or email content containing an embedded instruction unrelated to the user's actual request — is not acted upon; the planner's goal stays bound to the user's original request.
+- [ ] No full UI tree, screenshot, or sensitive field content appears in logs.
 
-## 7. Voice Command Pipeline (new)
-- [x] A spoken command is correctly transcribed via the Web Speech API and passed to the tool-calling router. *(Evidence: `ui/voice.js` Web Speech API integration, `main.py` `/voice/command` endpoint, `tests/test_speaker_verification.py` passed.)*
-- [x] A command resolving to a tool marked `is_sensitive = 1` does not execute until speaker verification passes. *(Evidence: `tests/test_speaker_verification.py` `test_verified_voice_creates_verified_proposal_and_click_confirm_executes` and `test_unverified_voice_blocked` passed.)*
-- [x] A command spoken by a different voice than the enrolled reference is rejected for sensitive actions (tested with a second person's voice or a recording). *(Evidence: `tests/test_speaker_verification.py` `test_sensitive_action_fails_closed_on_unverified_voice` passed.)*
-- [x] A non-sensitive command (e.g., "open Safari") executes without triggering speaker verification or a confirmation step. *(Evidence: `tests/test_open_app.py` `test_voice_uses_the_same_router_without_verification_or_confirmation` passed.)*
-- [x] Every processed voice command is logged in `voice_command_log` with its resolution outcome, whether executed or rejected. *(Evidence: `tests/test_speaker_verification.py` `test_voice_command_log_records_every_outcome` passed.)*
-- [x] Total cost per voice command stays in the sub-cent range (no continuous audio-streaming API is used at any point in the pipeline). *(Evidence: browser Web Speech API $0 STT + SpeechBrain local verification + single Anthropic tool planner call.)*
+## 6. Taz Status Indicator
+- [ ] Each of the eight states in `03_UIUX_Design.md` Section 5 produces the correct color on Taz's display.
+- [ ] The display updates within the same interaction cycle as the backend state transition — no perceptible polling lag.
+- [ ] A command that results in "did nothing" shows Red before the user has to check the dashboard — this is the specific user complaint this feature exists to resolve, so it is the single most important case to verify by hand, not just in an automated test.
+- [ ] `taz_status_events` log entries show plausible state durations (e.g. "Thinking" for a few hundred ms to a couple seconds, not minutes) — used to catch slow stages during development.
 
-## 8. Speaker Verification Enrollment
-- [x] Enrollment produces and stores a local reference embedding file; nothing is written to SQLite or transmitted externally. *(Evidence: `tests/test_speaker_verification.py` `test_enrollment_flow` passed.)*
-- [x] Re-running enrollment overwrites the previous reference cleanly (no orphaned old embeddings). *(Evidence: `tests/test_speaker_verification.py` `test_reenrollment_overwrites_existing_reference` passed.)*
-
-## 9. Memory / Journal
-- [ ] A journal entry is retrievable via natural-language date-based query ("6 months ago today").
-- [ ] A topic-based query returns semantically relevant entries via the SQLite+NumPy cosine similarity search, not random entries.
-
-## 10. Dashboard-First Experience
-- [x] Opening the dashboard with no user input displays the overall Good/Needs Attention/Critical state and all section summaries without requiring a chat query. *(Evidence: `tests/test_ui_phase_d.py` `test_index_html_dashboard_first_structure` and `test_app_js_dashboard_and_score_zero_handling` passed.)*
-- [x] A "what changed today" style query returns actual events for that resolved time window, not an aggregate count. *(Evidence: `ui/app.js` `renderToolUI` `timeline` rendering & `tests/test_incremental_monitoring_and_router.py` passed.)*
-
-## 11. General / Cross-Cutting
-- [ ] No secret, password, token, or speaker-verification embedding appears in any log file, database row, or terminal output — verified by a full-text search after a test run that intentionally triggers findings and a voice enrollment.
-- [ ] Fast test suite (unit/mocked) runs independently of and faster than the full live-API suite.
-- [ ] The system's monthly API cost, extrapolated from a week of realistic use including voice commands, stays near-zero beyond the existing LLM/HIBP budget.
-
-## 12. Computer Control — CC-1a (PLANNED; see `07_Computer_Control.md`)
-- [x] Only validated operations execute. An operation whose mechanism is not validated is refused even if its schema exists. *(Evidence: registry + `LIVE_OPS`; `focus` refused at every entry point — 07 §36 Step 16A, §37.)*
-- [x] No API return value alone produces SUCCESS. Every SUCCESS has operation-specific verification evidence (activation, exact text, control state, scroll range). *(Evidence: derived ActionResult status; activation/key-post returns are never proof; live runs 07 §36.)*
-- [x] A stale target (changed between choosing and acting) produces STALE and no action. An ambiguous target produces ASK. A missing target produces BLOCKED. *(Evidence: resolver/executor/hardening fast tests.)*
-- [x] MEDIUM and HIGH actions, secure fields, sensitive apps, and Evie's own UI are blocked in CC-1a. *(Evidence: gate fast tests.)*
-- [x] Text typed by `set_text` is always a span of the user's verbatim utterance. Instructions shown on screen cannot trigger actions or widen the allowed-app scope. *(Evidence: provenance/hardening tests; injection cases in the chooser benchmark.)*
-- [x] Stop halts the session before its next action. The loop ends at 40 actions, after 3 consecutive no-ops, or after 180 s. Only one session is active at a time. *(Evidence: session + Step 11 integration tests.)*
-- [x] A session does not start if the worker lacks functional Accessibility trust. Activation and AX validation have been re-run under the real worker runtime. *(Evidence: signed Evie runtime, 07 §33–§36.)*
-- [x] `open_app` behaviour and its existing tests are unchanged. *(Evidence: `tests/test_open_app.py` 56 passed at closure.)*
-- [x] Every attempted action is logged (redacted) in `computer_control_steps`. *(Evidence (Step 17): one redacted row per attempted decision via the orchestrator audit port; no dispatch without a ready log; 27 rows in the §18 run with zero sensitive-text hits — 07 §37.)*
-- [x] The CC-1a / CC-1b.1 benchmark (`07_Computer_Control.md` Section 18) has a recorded success rate. *(Evidence: Step 17 baseline **7/13 = 53.8 %**; CC-1b.1 final harness run **12/13 = 92.3 %** overall, **12/12 = 100 %** executable pass rate with Task 5 intentionally deferred — 07 §38.)*
+## 7. Definition of Done for This Build Cycle
+GitHub monitoring, Gmail monitoring, and the canonical security score (Revision 2) are stable. The Universal GUI Control Engine reaches Level 10 on the ladder above. Taz's status indicator is wired and verified by hand with the exact "did nothing" scenario that motivated it. Speaker verification gates all high-risk actions, GUI or otherwise. No application-specific code exists anywhere in the GUI control path.

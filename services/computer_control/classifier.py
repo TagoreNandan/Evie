@@ -149,6 +149,9 @@ def classify_intent_deterministic(
     Pure, deterministic classifier providing semantic goal normalization and fallback
     when LLM is unavailable or offline, with optional bounded context & Goal Memory awareness.
     """
+    from services.event_log import get_active_raw_command
+    cmd_text = message or get_active_raw_command()
+    print(f"2 {cmd_text}")
     if not message or not isinstance(message, str) or not message.strip():
         return ClassificationResult(
             kind=ClassificationKind.CONVERSATION,

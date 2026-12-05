@@ -290,7 +290,7 @@ def test_bounded_targets_prefer_actionable_and_record_truncation():
     buttons = [BUTTON(f"b{i}") for i in range(3)]
     obs, _ = _observe(_app(focused=_window(*labels, *buttons)), limits=O.ObserverLimits(max_targets=4))
     assert obs.counts.targets == 4 and obs.counts.targets_truncated == 3
-    assert [t.label for t in obs.targets] == ["text 0", "b0", "b1", "b2"]   # all actionable kept, tree order
+    assert [t.label for t in obs.targets] == ["b0", "b1", "b2", "text 0"]   # all actionable kept first, visual reading order
 
 
 def test_web_area_is_recorded_normally():
@@ -350,7 +350,7 @@ def test_wait_for_settle_stops_when_stable():
 def test_wait_for_settle_is_bounded():
     clock, n = Clock(), iter(range(1000))
     info = O.wait_for_settle(lambda: (f"fp{next(n)}", next(n)), O.DEFAULT_LIMITS, clock, clock.advance)
-    assert info.status is S.GROWING and info.elapsed_ms == 20000
+    assert info.status is S.GROWING and info.elapsed_ms == 4000
 
 
 def test_unsettled_observation_is_recorded_not_hidden():
@@ -481,3 +481,74 @@ def test_read_identity_matches_the_walk():
     assert err == 0 and live == {"role": t.role, "subrole": t.subrole, "label": t.label,
                                  "identifier": t.identifier, "enabled": t.enabled}
     assert len(handles.targets) == len(obs.targets) and len(handles.windows) == len(obs.windows)
+
+
+def test_observed_target_exposes_selected():
+    tab_node = Node("AXTab", AXTitle="Settings", AXSelected=True, AXActions=["AXPress"])
+    window_node = _window(tab_node)
+    obs, _ = O.observe_app_with_handles(FakeBackend(), _app(focused=window_node), TEXTEDIT, settle=False)
+    assert len(obs.targets) == 1
+    assert obs.targets[0].selected is True
+    assert obs.targets[0].role == "AXTab"
+    assert obs.targets[0].label == "Settings"
+
+
+def test_targets_ordered_by_visual_reading_order():
+    # Tree walk order: BottomButton (y=200, x=50) comes before TopButton (y=20, x=50) in tree
+    bottom_btn = BUTTON("Bottom", AXPosition=(50.0, 200.0), AXSize=(100.0, 30.0))
+    top_btn = BUTTON("Top", AXPosition=(50.0, 20.0), AXSize=(100.0, 30.0))
+    w = _window(bottom_btn, top_btn)
+    obs, _ = O.observe_app_with_handles(FakeBackend(), _app(focused=w), TEXTEDIT, settle=False)
+    assert len(obs.targets) == 2
+    # Visual sorting must put TopButton (y=20) at index 0 and BottomButton (y=200) at index 1
+    assert obs.targets[0].label == "Top" and obs.targets[0].index == 0
+    assert obs.targets[1].label == "Bottom" and obs.targets[1].index == 1
+
+
+def test_multiple_windows_retain_deterministic_window_ordering():
+    # Window 0 has button at y=500; Window 1 has button at y=10. Window 0 must come before Window 1.
+    win0_btn = BUTTON("Win0_Low", AXPosition=(50.0, 500.0), AXSize=(100.0, 30.0))
+    win1_btn = BUTTON("Win1_High", AXPosition=(50.0, 10.0), AXSize=(100.0, 30.0))
+    win0 = _window(win0_btn, title="Win0")
+    win1 = _window(win1_btn, title="Win1")
+    app = _app(focused=win0, windows=[win0, win1])
+    obs, _ = O.observe_app_with_handles(FakeBackend(), app, TEXTEDIT, settle=False)
+    assert len(obs.windows) == 2
+    assert len(obs.targets) == 2
+    assert obs.targets[0].label == "Win0_Low" and obs.targets[0].window_index == 0
+    assert obs.targets[1].label == "Win1_High" and obs.targets[1].window_index == 1
+
+
+def test_parent_child_relationships_and_node_ids_intact():
+    btn = BUTTON("Save", AXPosition=(10.0, 10.0), AXSize=(50.0, 20.0))
+    group = Node("AXGroup", children=[btn])
+    w = _window(group)
+    obs, _ = O.observe_app_with_handles(FakeBackend(), _app(focused=w), TEXTEDIT, settle=False)
+    # Check tree structure
+    nodes = obs.nodes
+    assert obs.root_id in nodes
+    root_node = nodes[obs.root_id]
+    assert root_node.role == "AXApplication"
+    window_node_id = root_node.child_ids[0]
+    window_node = nodes[window_node_id]
+    assert window_node.role == "AXWindow"
+    group_node_id = window_node.child_ids[0]
+    group_node = nodes[group_node_id]
+    assert group_node.role == "AXGroup"
+    assert group_node.parent_id == window_node_id
+    btn_node_id = group_node.child_ids[0]
+    btn_node = nodes[btn_node_id]
+    assert btn_node.role == "AXButton" and btn_node.label == "Save"
+    assert btn_node.parent_id == group_node_id
+
+
+def test_observer_safety_bounds_redaction_unchanged():
+    secure_field = Node("AXTextField", "AXSecureTextField", AXValue="supersecret", AXPosition=(10.0, 10.0), AXSize=(50.0, 20.0))
+    w = _window(secure_field)
+    obs, _ = O.observe_app_with_handles(FakeBackend(), _app(focused=w), TEXTEDIT, settle=False)
+    # Secure field values must never be stored in value_summary
+    for t in obs.targets:
+        if t.is_secure:
+            assert t.value_summary is None
+            assert "supersecret" not in repr(t)
+

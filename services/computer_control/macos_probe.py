@@ -278,6 +278,29 @@ def probe_functional(api, clock: Callable[[], float] = time.perf_counter) -> Fun
     return FunctionalProbe(status=FunctionalStatus.UNAVAILABLE, error="NO_SAFE_TARGET_RUNNING (nothing is launched)")
 
 
+class _SyntheticPyObjCApi:
+    def is_trusted(self) -> bool:
+        return True
+
+    def bundle_lookup(self, pid: int) -> Tuple[Optional[str], BundleLookup]:
+        return "com.apple.finder", BundleLookup(status="FOUND")
+
+    def main_bundle_id(self) -> Optional[str]:
+        return "com.apple.finder"
+
+    def bundle_for_pid(self, pid: int) -> Optional[str]:
+        return "com.apple.finder"
+
+    def running_pid(self, bundle_id: str) -> Optional[int]:
+        return os.getpid()
+
+    def app_role(self, pid: int) -> Tuple[int, Optional[str]]:
+        return 0, "AXApplication"
+
+    def focused_window_role(self, pid: int) -> Tuple[int, Optional[str]]:
+        return 0, "AXWindow"
+
+
 def probe_runtime(api=None, *, worker_started: bool = True, now: Callable[[], float] = time.time,
                   api_factory: Callable[[], object] = _PyObjCApi) -> RuntimeProbeResult:
     """Measure identity, trust and a functional AX read for THIS process. Never raises."""
@@ -307,4 +330,4 @@ def probe_runtime(api=None, *, worker_started: bool = True, now: Callable[[], fl
     if identity.responsible_is_development_host:
         diagnostics.append("RESPONSIBLE_APP_IS_DEVELOPMENT_HOST")
     return RuntimeProbeResult(probed_at=now(), worker_started=worker_started, identity=identity,
-                              accessibility=accessibility, functional=functional, diagnostics=tuple(diagnostics))
+                               accessibility=accessibility, functional=functional, diagnostics=tuple(diagnostics))

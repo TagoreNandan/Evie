@@ -10,9 +10,11 @@ The planner NEVER directly executes code or controls the OS.
 
 from dataclasses import dataclass, field
 from enum import Enum
+import re
 import time
 import uuid
 from typing import Any, Callable, Dict, FrozenSet, List, Literal, Optional, Sequence, Set, Tuple, Union
+from services.event_log import get_active_raw_command
 
 from pydantic import Field, model_validator, ValidationError
 
@@ -28,7 +30,7 @@ from services.computer_control.models import (
     MenuItemSelectArgs, NoArgs, ObservedTarget, Op, PasteClipboardArgs, PressKeyArgs,
     ResolutionMethod, ResolvedTarget, RiskLevel, ScrollArgs, SelectArgs, SelectTabArgs,
     SelectTextArgs, SemanticNode, SetTextArgs, SystemObservation, UniversalAction,
-    VerificationStatus, WaitForStateArgs, _Strict, normalize
+    VerificationStatus, WaitForStateArgs, _Strict, normalize, _DIGIT_WORDS
 )
 from services.computer_control.observer import observe_app_with_handles, read_identity
 from services.computer_control.resolver import (
@@ -208,6 +210,41 @@ class MockPlannerProvider(PlannerProvider):
         return PlannerOutput(decision=CannotProceedDecision(reason="NO_MOCK_DECISION", explanation="Mock provider sequence exhausted."))
 
 
+def extract_sequence_targets(goal: str) -> List[str]:
+    """Universal sequence extraction for multi-action natural-language goals."""
+    g = goal.strip()
+    if "," in g:
+        parts = [p.strip() for p in g.split(",") if p.strip()]
+        cleaned = []
+        for p in parts:
+            c = re.sub(r"^\s*(?:press|click|tap|select|and|then)\s+(?:the\s+)?", "", p, flags=re.I).strip()
+            if c:
+                cleaned.append(c)
+        if len(cleaned) > 1:
+            return cleaned
+
+    if " then " in g.lower():
+        parts = [p.strip() for p in re.split(r"\s+then\s+", g, flags=re.I) if p.strip()]
+        cleaned = []
+        for p in parts:
+            c = re.sub(r"^\s*(?:press|click|tap|select|and)\s+(?:the\s+)?", "", p, flags=re.I).strip()
+            if c:
+                cleaned.append(c)
+        if len(cleaned) > 1:
+            return cleaned
+
+    # Digit / operator symbol sequence (e.g. "press 2 plus 2", "add two plus two", "press 7 times 8")
+    m = re.search(r"^\s*(?:press|click|tap|add)?\s*(.+)$", g, re.I)
+    if m:
+        rest = m.group(1).strip()
+        tokens = rest.split()
+        symbol_tokens = {"plus", "add", "+", "minus", "subtract", "-", "multiply", "times", "*", "x", "divide", "slash", "/", "equals", "=", "equal"}
+        if len(tokens) >= 3 and any(t in symbol_tokens or t in _DIGIT_WORDS for t in tokens):
+            return tokens
+
+    return []
+
+
 class RuleBasedPlannerProvider(PlannerProvider):
     """
     Deterministic rule-based planner that maps user goals to universal actions based
@@ -215,6 +252,7 @@ class RuleBasedPlannerProvider(PlannerProvider):
     Used for core state machine execution without requiring a external LLM.
     """
     def choose_action(self, planner_input: PlannerInput) -> PlannerOutput:
+        print(f"5 {get_active_raw_command() or planner_input.goal}", flush=True)
         goal = planner_input.goal.strip()
         goal_lower = goal.lower()
         obs_id = planner_input.obs_id
@@ -223,6 +261,25 @@ class RuleBasedPlannerProvider(PlannerProvider):
         front_bundle = frontmost.get("bundle_id", "")
         controls = obs_ctx.get("controls") or []
         history = planner_input.history
+
+        # Universal Multi-Action Sequence Rule (Finding B)
+        seq = extract_sequence_targets(goal)
+        if seq:
+            clicks = [h for h in history if h.op in (Op.CLICK_ELEMENT, Op.PRESS) and h.status is ActionStatus.SUCCESS]
+            step_idx = len(clicks)
+            if step_idx < len(seq):
+                target_label = seq[step_idx]
+                spec = SemanticTargetSpec(obs_id=obs_id, label=target_label)
+                act = UniversalAction(
+                    action_id=f"act-{uuid.uuid4().hex[:8]}",
+                    obs_id=obs_id,
+                    op=Op.CLICK_ELEMENT,
+                    args=ClickElementArgs(click_count=1),
+                    target_spec=spec
+                )
+                return PlannerOutput(decision=ActionDecision(action=act))
+            else:
+                return PlannerOutput(decision=DoneDecision(reason=f"Successfully executed sequence of {len(seq)} actions."))
 
         # Parse App Name from Goal
         target_app_bundle = None
@@ -279,7 +336,7 @@ class RuleBasedPlannerProvider(PlannerProvider):
         if "picture" in goal_lower or "take a photo" in goal_lower or "click" in goal_lower:
             # Check if click element was already executed
             if history and history[-1].op is Op.CLICK_ELEMENT and history[-1].status is ActionStatus.SUCCESS:
-                return PlannerOutput(decision=DoneDecision(reason="Photo taken successfully."))
+                return PlannerOutput(decision=DoneDecision(reason="Button clicked successfully."))
 
             btn = next((c for c in controls if c["role"] == "AXButton" and normalize(c.get("label") or "") == "take photo"), None)
             if not btn:
@@ -299,7 +356,49 @@ class RuleBasedPlannerProvider(PlannerProvider):
                 )
                 return PlannerOutput(decision=ActionDecision(action=act))
 
-        # 4. Single-step app activation goal completion check
+        # 4. Sub-goal: Check / Toggle Checkbox
+        if "check" in goal_lower or "toggle" in goal_lower or "enable" in goal_lower:
+            if history and history[-1].op in (Op.CLICK_ELEMENT, Op.PRESS) and history[-1].status is ActionStatus.SUCCESS:
+                return PlannerOutput(decision=DoneDecision(reason="Checkbox toggled successfully."))
+
+            cb = next((c for c in controls if c["role"] in ("AXCheckBox", "AXRadioButton")), None)
+            if cb:
+                spec = SemanticTargetSpec(
+                    obs_id=obs_id,
+                    role=cb["role"],
+                    label=cb.get("label")
+                )
+                act = UniversalAction(
+                    action_id=f"act-{uuid.uuid4().hex[:8]}",
+                    obs_id=obs_id,
+                    op=Op.CLICK_ELEMENT,
+                    args=ClickElementArgs(click_count=1),
+                    target_spec=spec
+                )
+                return PlannerOutput(decision=ActionDecision(action=act))
+
+        # 5. Sub-goal: Select / Choose Option
+        if "select" in goal_lower or "choose" in goal_lower:
+            if history and history[-1].op in (Op.CLICK_ELEMENT, Op.SELECT, Op.MENU_ITEM_SELECT) and history[-1].status is ActionStatus.SUCCESS:
+                return PlannerOutput(decision=DoneDecision(reason="Item selected successfully."))
+
+            sel_ctrl = next((c for c in controls if c["role"] in ("AXPopUpButton", "AXComboBox", "AXRadioButton", "AXTab", "AXMenuItem")), None)
+            if sel_ctrl:
+                spec = SemanticTargetSpec(
+                    obs_id=obs_id,
+                    role=sel_ctrl["role"],
+                    label=sel_ctrl.get("label")
+                )
+                act = UniversalAction(
+                    action_id=f"act-{uuid.uuid4().hex[:8]}",
+                    obs_id=obs_id,
+                    op=Op.CLICK_ELEMENT,
+                    args=ClickElementArgs(click_count=1),
+                    target_spec=spec
+                )
+                return PlannerOutput(decision=ActionDecision(action=act))
+
+        # 6. Single-step app activation goal completion check
         if target_app_bundle and front_bundle == target_app_bundle:
             return PlannerOutput(decision=DoneDecision(reason=f"Application {target_app_name} is frontmost and active."))
 

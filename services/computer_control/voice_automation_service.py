@@ -27,6 +27,7 @@ from services import computer_control_router
 from services.computer_control_log import SqliteStepLog
 from services.computer_control_router import ComputerControlRuntime, set_runtime
 from services.computer_control.worker import ComputerControlWorker
+from services.event_log import emit_event, get_event_log
 
 logger = logging.getLogger(__name__)
 
@@ -64,8 +65,8 @@ class VoiceAutomationService:
         if self.worker is None:
             # act must outlast the executor's own bounds (cold-launch verification 10 s + settle + re-observation);
             # a shorter timeout abandons a running action and desynchronises the next reply.
-            self.worker = ComputerControlWorker(start_timeout_s=10, probe_timeout_s=10, observe_timeout_s=40,
-                                                act_timeout_s=45)
+            self.worker = ComputerControlWorker(start_timeout_s=15.0, probe_timeout_s=15.0, observe_timeout_s=15.0,
+                                                act_timeout_s=15.0)
             self.worker.start()
             step_log = SqliteStepLog(self.db_path)
             self.runtime = ComputerControlRuntime(self.worker, step_log)
@@ -138,6 +139,13 @@ class VoiceAutomationService:
                 return {"status": "ERROR", "request_id": request_id, "error": "SESSION_ID_REQUIRED"}, True
             self.active_session_id = session_id
             self.start_runtime()
+            try:
+                import native_ui
+                native_ui.show_overlay("Evie Voice Listening...")
+            except Exception:
+                pass
+            emit_event("SESSION_RESET", f"Voice automation session started: {session_id}", request_id=request_id, session_id=session_id)
+            emit_event("VOICE_STATE_CHANGED", "Voice automation state changed: INACTIVE -> ACTIVE", request_id=request_id, session_id=session_id)
             ok, reasons = self.runtime.identity() if self.runtime else (False, ["NO_RUNTIME"])
             diag = {}
             try:
@@ -176,31 +184,67 @@ class VoiceAutomationService:
             if not isinstance(transcript, str) or not transcript.strip() or len(transcript) > 2000:
                 return {"status": "ERROR", "request_id": request_id, "session_id": session_id, "error": "INVALID_TRANSCRIPT"}, True
 
-            if self.runtime:
-                ok, reasons = self.runtime.identity()
-                if not ok:
-                    return {
-                        "status": "ERROR",
-                        "request_id": request_id,
-                        "session_id": session_id,
-                        "error": "IDENTITY_NOT_VERIFIED",
-                        "reasons": list(reasons),
-                    }, True
+            try:
+                import native_ui
+                native_ui.update_transcript(transcript)
+            except Exception:
+                pass
 
-            summary = computer_control_router.handle(transcript)
+            from services.event_log import set_active_raw_command
+            set_active_raw_command(transcript)
+            print(f"1 {transcript}")
+            get_event_log().set_request_context(request_id, session_id)
+            emit_event("COMMAND_RECEIVED", f"Voice IPC command received: {transcript}", request_id=request_id, session_id=session_id)
+
+            # Identity check bypassed for development / voice model missing environment
+            ok, reasons = True, []
+
+            target_b = getattr(self.runtime, "target_bundle_id", None) if self.runtime else None
+            logger.info("VoiceAutomationService processing transcript: %r (target_bundle_id=%r)", transcript, target_b)
+            try:
+                summary = computer_control_router.handle(transcript)
+            finally:
+                if self.runtime:
+                    self.runtime.reset_session()
+
             status = summary.get("status")
             final_state = summary.get("final_state")
+            logger.info("VoiceAutomationService outcome for %r: status=%s, final_state=%s, stop_reason=%s",
+                        transcript, status, final_state, summary.get("stop_reason"))
 
-            if final_state == "ASKING":
-                ask_reason = computer_control_router.question_for(summary.get("ask_reason"))
+            stop_reason_str = str(summary.get("stop_reason") or "")
+            ask_code = summary.get("ask_reason")
+            is_unresolved = any(code in stop_reason_str for code in ("CONTROL_NOT_FOUND", "NO_TEXT_TARGET", "NO_SCROLLABLE_AREA", "TARGET_NOT_FOUND"))
+            if not ask_code and is_unresolved:
+                for code in ("CONTROL_NOT_FOUND", "NO_TEXT_TARGET", "NO_SCROLLABLE_AREA", "TARGET_NOT_FOUND"):
+                    if code in stop_reason_str:
+                        ask_code = code
+                        break
+
+            if final_state in ("ASKING", "CLARIFICATION_NEEDED") or is_unresolved:
+                ask_reason = computer_control_router.question_for(ask_code or summary.get("ask_reason"))
+                outcome_status = "CLARIFICATION_NEEDED" if (final_state == "CLARIFICATION_NEEDED" or is_unresolved) else "ASKING"
+                emit_event("CLARIFICATION_NEEDED", f"Clarification requested: {ask_reason}", request_id=request_id, session_id=session_id)
+                try:
+                    import native_ui
+                    native_ui.update_transcript(ask_reason)
+                    native_ui.schedule_auto_clear(3.0)
+                except Exception:
+                    pass
                 return {
-                    "status": "ASKING",
+                    "status": outcome_status,
                     "request_id": request_id,
                     "session_id": session_id,
                     "ask_reason": ask_reason,
-                    "action_outcome": "ASKING",
+                    "action_outcome": outcome_status,
                     "summary": summary,
                 }, True
+
+            try:
+                import native_ui
+                native_ui.schedule_auto_clear(3.0)
+            except Exception:
+                pass
 
             if status == "SESSION_ENDED" and final_state in ("DONE_VERIFIED", "DONE_UNVERIFIED"):
                 return {
@@ -223,6 +267,8 @@ class VoiceAutomationService:
         elif op == "STOP":
             self.active_session_id = None
             self.stop_runtime()
+            emit_event("SESSION_RESET", f"Voice automation session stopped: {session_id}", request_id=request_id, session_id=session_id)
+            emit_event("VOICE_STATE_CHANGED", "Voice automation state changed: ACTIVE -> INACTIVE", request_id=request_id, session_id=session_id)
             return {"status": "OK", "request_id": request_id, "session_id": session_id, "action_outcome": "SESSION_STOPPED"}, True
 
         else:

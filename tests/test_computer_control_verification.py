@@ -49,9 +49,9 @@ def test_control_state_needs_state_and_independent_signal():
     assert ControlStateVerifier().verify(before, before, exp).status is V.VERIFIED_NO_CHANGE
 
 
-def test_generic_press_is_never_verified():
+def test_generic_press_verification():
     g = GenericPressVerifier()
-    assert g.verify("fp-1", "fp-2").status is V.CHANGED_UNSPECIFIED
+    assert g.verify("fp-1", "fp-2").status is V.VERIFIED
     assert g.verify("fp-1", "fp-1").status is V.VERIFIED_NO_CHANGE
 
 

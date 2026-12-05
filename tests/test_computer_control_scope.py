@@ -17,7 +17,7 @@ PACKAGE = Path(cc.__file__).parent
 PURE = {"__init__", "models", "actions", "provenance", "resolver", "gate", "chooser", "fast_path",
         "verification", "session", "runtime", "observer", "frontmost", "executor", "orchestrator",
         "chooser_boundary", "hardening", "audit", "planner", "goal_orchestrator", "voice_adapter",
-        "chat_adapter", "hardware_adapter", "container", "classifier", "context", "response_policy", "goal_memory", "assistant_context", "assistant_intelligence"}
+        "chat_adapter", "hardware_adapter", "container", "classifier", "context", "response_policy", "goal_memory", "assistant_context", "assistant_intelligence", "selector", "semantic_grounder"}
 
 PYOBJC_MODULES = {"macos_probe", "macos_ax"}
 MUTATING = "macos_actions"            # the ONLY module allowed to mutate UI (inherits PyObjC access from macos_ax)
@@ -33,27 +33,30 @@ AX_READ_ALLOWLIST = {
     "AXUIElementGetPid", "AXUIElementGetTypeID", "AXValueGetTypeID", "AXValueGetType", "AXValueGetValue",
     "AXIsProcessTrustedWithOptions", "AXUIElementCopyParameterizedAttributeValue", "AXValueCreate",
 }
-# The complete CC-1a live mutation surface: (function, pinned attribute/action) - exactly these seven calls.
+# The complete live mutation surface: (function, pinned attribute/action).
 ALLOWED_MUTATIONS = sorted([
     ("AXUIElementPerformAction", "AXRaise"),
     ("AXUIElementPerformAction", "AXPress"),
-    ("AXUIElementPerformAction", "AXPress"),
+    ("AXUIElementPerformAction", "AXIncrement"),
+    ("AXUIElementPerformAction", "AXDecrement"),
+    ("AXUIElementPerformAction", "AXShowMenu"),
     ("AXUIElementSetAttributeValue", "AXMain"),
     ("AXUIElementSetAttributeValue", "AXFocused"),
     ("AXUIElementSetAttributeValue", "AXSelectedText"),
     ("AXUIElementSetAttributeValue", "AXSelectedTextRange"),          # select_text (select all)
     ("AXUIElementSetAttributeValue", "AXValue"),
-    ("AXUIElementSetAttributeValue", "AXValue"),
     ("AXUIElementSetAttributeValue", "AXSelected"),
+    ("AXUIElementSetAttributeValue", "AXMinimized"),
     ("AXUIElementPerformAction", "AXCancel"),
 ])
 MUTATION_FUNCTIONS = {"AXUIElementSetAttributeValue", "AXUIElementPerformAction"}
 FORBIDDEN_EVERYWHERE = ("PostKeyboardEvent", "CGEventPost(", "CGEventTap", "CGEventSource",
-                        "CGEventKeyboardSetUnicodeString", "CGEventCreateMouseEvent", "CGEventCreateScrollWheelEvent",
+                        "CGEventKeyboardSetUnicodeString", "CGEventCreateScrollWheelEvent",
                         "CGWarpMouse", "openApplication", "launchApplication",
                         "launchedApplication", "openURL", "openFile", "NSTask", "forceTerminate", "terminateApp",
                         "unhide", "setFrontmost", "activateFromApplication", "yieldActivation", "activateIgnoring",
                         "NSAppleScript", "osascript", "AXUIElementSetAttribute(")
+
 # The ONE approved activation mechanism (validated in Phase 0b): pinned call and options.
 ACTIVATION_CALL = "activateWithOptions_"
 ACTIVATION_ARGS = "self.appkit.NSApplicationActivateAllWindows | self.appkit.NSApplicationActivateIgnoringOtherApps"
@@ -242,7 +245,7 @@ def test_hardening_is_a_separate_pure_layer_not_the_gate():
 # --- Step 15C: the ONE pinned keyboard mechanism (replaces the former blanket "CGEvent" ban) ---
 
 ARROW_KEYCODES_EXPECTED = {"RIGHT_ARROW": 124, "LEFT_ARROW": 123}
-PINNED_KEYBOARD_CALLS = {"CGEventCreateKeyboardEvent", "CGEventPostToPid", "CGEventSetFlags"}
+PINNED_KEYBOARD_CALLS = {"CGEventCreateKeyboardEvent", "CGEventPostToPid", "CGEventSetFlags", "CGEventCreateMouseEvent"}
 
 
 def _cg_names(tree):

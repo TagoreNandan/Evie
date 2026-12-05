@@ -242,6 +242,22 @@ class PyObjCActionBackend(PyObjCAXBackend):
             return 0
         return int(self.ax.AXUIElementPerformAction(element, "AXPress"))
 
+    def set_slider_value(self, element: Any, value: float) -> int:
+        """Set AXValue attribute of a slider element."""
+        return int(self.ax.AXUIElementSetAttributeValue(element, "AXValue", float(value)))
+
+    def perform_increment(self, element: Any) -> int:
+        """Perform AXIncrement action on a slider element."""
+        return int(self.ax.AXUIElementPerformAction(element, "AXIncrement"))
+
+    def perform_decrement(self, element: Any) -> int:
+        """Perform AXDecrement action on a slider element."""
+        return int(self.ax.AXUIElementPerformAction(element, "AXDecrement"))
+
+    def minimize_window(self, window: Any) -> int:
+        """Minimize a window by setting AXMinimized attribute to True."""
+        return int(self.ax.AXUIElementSetAttributeValue(window, "AXMinimized", True))
+
     def post_copy_keys(self, pid: int) -> int:
         """Bounded Cmd+C to frontmost PID."""
         c_code = 8  # kVK_ANSI_C
@@ -258,6 +274,71 @@ class PyObjCActionBackend(PyObjCAXBackend):
         cmd_flag = self.quartz.kCGEventFlagMaskCommand
         for key_down in (True, False):
             event = self.quartz.CGEventCreateKeyboardEvent(None, v_code, key_down)
+            self.quartz.CGEventSetFlags(event, cmd_flag if key_down else 0)
+            self.quartz.CGEventPostToPid(pid, event)
+        return 0
+
+    def show_context_menu(self, element: Any, pid: int, frame: Optional[Any]) -> int:
+        """Perform AXShowMenu or CGEvent right-click fallback on target frame center."""
+        if self.ax is not None and element is not None:
+            err = int(self.ax.AXUIElementPerformAction(element, "AXShowMenu"))
+            if err == 0:
+                return 0
+        if frame is None or getattr(frame, "width", 0) <= 0 or getattr(frame, "height", 0) <= 0:
+            return -25202  # AX_INVALID_ELEMENT
+        x = float(frame.x) + float(frame.width) / 2.0
+        y = float(frame.y) + float(frame.height) / 2.0
+        pos = self.quartz.CGPointMake(x, y)
+        down = self.quartz.CGEventCreateMouseEvent(None, self.quartz.kCGEventRightMouseDown, pos, self.quartz.kCGMouseButtonRight)
+        up = self.quartz.CGEventCreateMouseEvent(None, self.quartz.kCGEventRightMouseUp, pos, self.quartz.kCGMouseButtonRight)
+        self.quartz.CGEventPostToPid(pid, down)
+        self.quartz.CGEventPostToPid(pid, up)
+        return 0
+
+    def hover_element(self, pid: int, frame: Optional[Any]) -> int:
+        """Hover over target element frame center using CGEvent mouse move."""
+        if frame is None or getattr(frame, "width", 0) <= 0 or getattr(frame, "height", 0) <= 0:
+            return -25202  # AX_INVALID_ELEMENT
+        x = float(frame.x) + float(frame.width) / 2.0
+        y = float(frame.y) + float(frame.height) / 2.0
+        pos = self.quartz.CGPointMake(x, y)
+        move = self.quartz.CGEventCreateMouseEvent(None, self.quartz.kCGEventMouseMoved, pos, self.quartz.kCGMouseButtonLeft)
+        self.quartz.CGEventPostToPid(pid, move)
+        return 0
+
+    def drag_element(self, pid: int, src_frame: Optional[Any], dst_frame: Optional[Any]) -> int:
+        """Drag from source frame center to destination frame center using CGEvent mouse sequence."""
+        if (src_frame is None or getattr(src_frame, "width", 0) <= 0 or getattr(src_frame, "height", 0) <= 0 or
+                dst_frame is None or getattr(dst_frame, "width", 0) <= 0 or getattr(dst_frame, "height", 0) <= 0):
+            return -25202  # AX_INVALID_ELEMENT
+        src_x = float(src_frame.x) + float(src_frame.width) / 2.0
+        src_y = float(src_frame.y) + float(src_frame.height) / 2.0
+        dst_x = float(dst_frame.x) + float(dst_frame.width) / 2.0
+        dst_y = float(dst_frame.y) + float(dst_frame.height) / 2.0
+        src_pos = self.quartz.CGPointMake(src_x, src_y)
+        dst_pos = self.quartz.CGPointMake(dst_x, dst_y)
+        move_src = self.quartz.CGEventCreateMouseEvent(None, self.quartz.kCGEventMouseMoved, src_pos, self.quartz.kCGMouseButtonLeft)
+        down = self.quartz.CGEventCreateMouseEvent(None, self.quartz.kCGEventLeftMouseDown, src_pos, self.quartz.kCGMouseButtonLeft)
+        drag = self.quartz.CGEventCreateMouseEvent(None, self.quartz.kCGEventLeftMouseDragged, dst_pos, self.quartz.kCGMouseButtonLeft)
+        up = self.quartz.CGEventCreateMouseEvent(None, self.quartz.kCGEventLeftMouseUp, dst_pos, self.quartz.kCGMouseButtonLeft)
+        self.quartz.CGEventPostToPid(pid, move_src)
+        self.quartz.CGEventPostToPid(pid, down)
+        self.quartz.CGEventPostToPid(pid, drag)
+        self.quartz.CGEventPostToPid(pid, up)
+        return 0
+
+    def press_shortcut(self, pid: int, shortcut: str) -> int:
+        """Execute a constrained symbolic shortcut using CGEvent keyboard events."""
+        shortcut_map = {
+            "Command+C": 8, "Command+V": 9, "Command+F": 3, "Command+Z": 6,
+            "Command+S": 1, "Command+W": 13, "Command+T": 17
+        }
+        if shortcut not in shortcut_map:
+            return -25205
+        code = shortcut_map[shortcut]
+        cmd_flag = self.quartz.kCGEventFlagMaskCommand
+        for key_down in (True, False):
+            event = self.quartz.CGEventCreateKeyboardEvent(None, code, key_down)
             self.quartz.CGEventSetFlags(event, cmd_flag if key_down else 0)
             self.quartz.CGEventPostToPid(pid, event)
         return 0

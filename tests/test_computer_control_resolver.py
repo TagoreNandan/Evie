@@ -22,9 +22,10 @@ def test_exact_role_subrole_label_match():
     assert out.kind == "RESOLVED" and out.target.method is ResolutionMethod.EXACT and out.target.target.index == 3
 
 
-def test_exact_match_requires_exact_subrole_and_context():
+def test_exact_match_allows_omitted_subrole_and_checks_subrole_and_context():
     obs = observation()
-    assert resolve(obs, TargetSpec(obs_id="obs-1", role="AXCheckBox", label="align center")).kind == "BLOCKED"
+    assert resolve(obs, TargetSpec(obs_id="obs-1", role="AXCheckBox", label="align center")).kind == "RESOLVED"
+    assert resolve(obs, TargetSpec(obs_id="obs-1", role="AXCheckBox", subrole="AXDifferent", label="align center")).kind == "BLOCKED"
     assert resolve(obs, TargetSpec(obs_id="obs-1", role="AXCheckBox", subrole="AXSegment", label="align center",
                                    context=("AXWindow",))).kind == "BLOCKED"
 
@@ -84,3 +85,76 @@ def test_disabled_target_is_blocked():
 def test_spec_needs_a_key():
     with pytest.raises(ValidationError):
         TargetSpec(obs_id="obs-1", role="AXButton")
+
+
+def test_positional_filler_word_safety_and_legitimate_labels():
+    """
+    Regression test proving:
+    1. Legitimate UI control labels ('Open', 'Select', 'Choose', 'Toggle', 'Link', 'Option', 'Key', 'Item') remain untouched and resolvable.
+    2. Natural-language requests ('click the minus button', 'press the plus button', 'tap the Open button', 'select the Settings tab', 'choose the first option') resolve correctly.
+    3. Synthetic targets with role=Button and labels 'Open', 'Select', 'Toggle', 'Option' resolve from natural-language requests without collisions.
+    """
+    from services.computer_control.models import normalize_semantic_label, SemanticNode, SystemObservation, AppIdentity, SettleInfo, SettleStatus
+    from services.computer_control.resolver import SemanticTargetSpec, resolve_semantic
+
+    # 1. Single-word legitimate UI labels preserve their semantic representation
+    legitimate_labels = ["Open", "Select", "Choose", "Toggle", "Link", "Option", "Key", "Item"]
+    for lbl in legitimate_labels:
+        assert normalize_semantic_label(lbl) == lbl.lower()
+
+    # 2. Command normalization
+    assert normalize_semantic_label("click the minus button") == "minus"
+    assert normalize_semantic_label("press the plus button") == "plus"
+    assert normalize_semantic_label("tap the Open button") == "open"
+    assert normalize_semantic_label("select the Settings tab") == "settings"
+    assert normalize_semantic_label("choose the first option") == "1"
+
+    # 3. Synthetic target resolution for legitimate UI labels
+    def resolve_synth(role, label, query):
+        node = SemanticNode(
+            node_id=f"synth_{label}",
+            role=role,
+            subrole=None,
+            label=label,
+            safe_value_summary=None,
+            identifier=label,
+            enabled=True,
+            focused=False,
+            selected=None,
+            path=("AXApplication", "AXWindow", role),
+            parent_id="app_root",
+            child_ids=(),
+            app_identity=None,
+            window_identity=None,
+            actions=("AXPress",),
+            settable=(),
+            frame=None,
+            sensitivity=frozenset(),
+            window_index=0
+        )
+        dummy_app = AppIdentity(bundle_id="com.synthetic.app", pid=9999, name="Synthetic")
+        dummy_settle = SettleInfo(status=SettleStatus.SETTLED, elapsed_ms=10)
+        synth_obs = SystemObservation(
+            obs_id="synth_obs_test",
+            taken_at=100.0,
+            app=dummy_app,
+            settle=dummy_settle,
+            fingerprint="synth_fp",
+            root_id="app_root",
+            nodes={node.node_id: node},
+            targets=()
+        )
+        spec = SemanticTargetSpec(obs_id="synth_obs_test", label=query)
+        out = resolve_semantic(synth_obs, spec)
+        assert out.kind == "RESOLVED", f"Failed to resolve {query} against target {label}: {out.reason}"
+        assert out.target.target.identifier == label
+
+    resolve_synth("AXButton", "Open", "tap the Open button")
+    resolve_synth("AXButton", "Open", "click Open")
+    resolve_synth("AXButton", "Select", "press the Select button")
+    resolve_synth("AXButton", "Select", "Select")
+    resolve_synth("AXButton", "Toggle", "click Toggle")
+    resolve_synth("AXButton", "Option", "choose Option")
+    resolve_synth("AXButton", "Option", "click the Option button")
+    resolve_synth("AXTab", "Settings", "select the Settings tab")
+

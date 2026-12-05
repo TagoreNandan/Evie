@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, FrozenSet, List, Literal, Optional, Sequ
 
 from pydantic import Field, model_validator
 
+from services.event_log import emit_event, get_active_raw_command
 from services.computer_control.actions import enabled_ops, get_definition, is_enabled
 from services.computer_control.audit import record_for_decision, record_for_result
 from services.computer_control.context import GoalContext, GoalContextManager
@@ -25,7 +26,7 @@ from services.computer_control.frontmost import FrontmostReading, cross_check
 from services.computer_control.gate import DEFAULT_POLICY, GatePolicy, context_for, evaluate
 from services.computer_control.goal_memory import GoalMemoryManager
 from services.computer_control.models import (
-    ActionRequest, ActionResult, ActionStatus, AppIdentity, GateDecision, GateOutcome,
+    ActionRequest, ActionResult, ActionStatus, AppIdentity, ExecutionStatus, GateDecision, GateOutcome,
     ObservedTarget, Op, ResolvedTarget, SystemObservation, UniversalAction, VerificationStatus, _Strict
 )
 from services.computer_control.observer import observe_app_with_handles
@@ -138,6 +139,8 @@ class GoalExecutionOrchestrator:
         self._consecutive_noops: int = 0
         self._t_start: float = 0.0
         self._audit_events: List[Dict[str, Any]] = []
+        self._executed_obs_ids: Set[str] = set()
+        self._last_action_timestamp: float = 0.0
 
     @property
     def context_manager(self) -> GoalContextManager:
@@ -190,11 +193,19 @@ class GoalExecutionOrchestrator:
         self._consecutive_noops = 0
         self._t_start = self._clock()
         self._audit_events = []
+        self._executed_obs_ids = set()
+        self._last_action_timestamp = 0.0
 
         self._record_audit_event("GOAL_STARTED", {"goal_id": request.goal_id, "source": request.source})
         session_id = getattr(request, "session_id", "default_session") or "default_session"
+        emit_event("GOAL_STARTED", f"Goal started: '{request.goal_text}'", request_id=request.goal_id, session_id=session_id, metadata={"goal_id": request.goal_id, "source": request.source})
         self._context_manager.set_user_goal_start(request.goal_id, request.goal_text, session_id=session_id)
-        return self._run_loop(request.goal_text)
+        try:
+            return self._run_loop(request.goal_text)
+        finally:
+            if self._state != GoalExecutionState.WAITING_FOR_USER:
+                self._state = GoalExecutionState.IDLE
+                self._active_request = None
 
     def resume_with_clarification(self, goal_id: str, user_response: str) -> GoalExecutionResult:
         """
@@ -225,15 +236,23 @@ class GoalExecutionOrchestrator:
         self._clarification_count += 1
         if self._clarification_count > self._budget.max_clarifications:
             self._state = GoalExecutionState.BUDGET_EXCEEDED
-            return self._make_result(
+            res = self._make_result(
                 GoalExecutionState.BUDGET_EXCEEDED,
                 "MAX_CLARIFICATIONS_EXCEEDED: maximum user clarification limit reached"
             )
+            self._state = GoalExecutionState.IDLE
+            self._active_request = None
+            return res
 
         self._record_audit_event("GOAL_RESUMED", {"goal_id": goal_id, "user_response": user_response[:100]})
         self._record_audit_event("CLARIFICATION_PROVIDED", {"goal_id": goal_id, "user_response": user_response[:100]})
         updated_goal_text = f"{self._active_request.goal_text}\nClarification: {user_response}"
-        return self._run_loop(updated_goal_text)
+        try:
+            return self._run_loop(updated_goal_text)
+        finally:
+            if self._state != GoalExecutionState.WAITING_FOR_USER:
+                self._state = GoalExecutionState.IDLE
+                self._active_request = None
 
     def cancel_goal(self, goal_id: str) -> GoalExecutionResult:
         """
@@ -289,9 +308,11 @@ class GoalExecutionOrchestrator:
 
             # 1. State: OBSERVING (Primary: Accessibility)
             self._state = GoalExecutionState.OBSERVING
+            emit_event("OBSERVATION_STARTED", f"Capturing AX observation for turn {self._turn_count + 1}")
             try:
                 obs, handles = self._get_observation(self._backend)
             except Exception as e:
+                emit_event("EXCEPTION", f"AX observation exception: {str(e)}", status="ERROR")
                 self._state = GoalExecutionState.FAILED
                 return self._make_result(
                     GoalExecutionState.FAILED,
@@ -299,6 +320,7 @@ class GoalExecutionOrchestrator:
                 )
 
             if obs is None:
+                emit_event("EXCEPTION", "AX observation returned null", status="ERROR")
                 self._state = GoalExecutionState.FAILED
                 return self._make_result(
                     GoalExecutionState.FAILED,
@@ -306,6 +328,11 @@ class GoalExecutionOrchestrator:
                 )
 
             self._record_audit_event("OBSERVATION_CREATED", {"obs_id": obs.obs_id, "app": obs.app.bundle_id})
+            emit_event(
+                "OBSERVATION_COMPLETE",
+                f"Observation captured obs_id={obs.obs_id}",
+                metadata={"obs_id": obs.obs_id, "node_count": len(obs.nodes), "target_count": len(obs.targets)}
+            )
             cache = ObservationCache(obs, handles, self._clock())
 
             # Update authoritative verified system context from observation
@@ -318,6 +345,11 @@ class GoalExecutionOrchestrator:
                 bundle_id=bundle_id,
                 window_title=win_title,
                 session_id=session_id
+            )
+            emit_event(
+                "TARGET_CONTEXT",
+                f"Active target context: {app_name or 'Unknown'} ({bundle_id or ''})",
+                metadata={"app": app_name, "bundle_id": bundle_id, "window_title": win_title}
             )
 
             # 2. Build Compact Context & Optional Visual Fallback
@@ -382,6 +414,7 @@ class GoalExecutionOrchestrator:
             if decision.kind == PlannerDecisionKind.DONE:
                 self._state = GoalExecutionState.COMPLETED
                 self._record_audit_event("GOAL_COMPLETED", {"reason": decision.reason})
+                self._audit_decision_record(obs=obs, reason=decision.reason, state="DONE_VERIFIED")
                 return self._make_result(
                     GoalExecutionState.COMPLETED,
                     f"DONE: {decision.reason}",
@@ -391,6 +424,7 @@ class GoalExecutionOrchestrator:
             if decision.kind == PlannerDecisionKind.ASK:
                 self._state = GoalExecutionState.WAITING_FOR_USER
                 self._record_audit_event("CLARIFICATION_REQUESTED", {"question": decision.question})
+                self._audit_decision_record(obs=obs, reason=decision.reason, state="ASKING")
                 return self._make_result(
                     GoalExecutionState.WAITING_FOR_USER,
                     f"ASK: {decision.question}",
@@ -400,6 +434,7 @@ class GoalExecutionOrchestrator:
             if decision.kind == PlannerDecisionKind.CANNOT_PROCEED:
                 self._state = GoalExecutionState.CANNOT_PROCEED
                 self._record_audit_event("CANNOT_PROCEED", {"reason": decision.reason})
+                self._audit_decision_record(obs=obs, reason=decision.reason, state="CANNOT_PROCEED")
                 return self._make_result(
                     GoalExecutionState.CANNOT_PROCEED,
                     f"CANNOT_PROCEED: {decision.reason} - {decision.explanation}",
@@ -409,12 +444,14 @@ class GoalExecutionOrchestrator:
             # 5. Handle Action Decision
             if decision.kind != PlannerDecisionKind.ACTION or not hasattr(decision, "action"):
                 self._state = GoalExecutionState.CANNOT_PROCEED
+                self._audit_decision_record(obs=obs, reason="INVALID_DECISION", state="CANNOT_PROCEED")
                 return self._make_result(
                     GoalExecutionState.CANNOT_PROCEED,
                     "INVALID_DECISION: non-action decision without valid decision kind"
                 )
 
             action = decision.action
+            emit_event("ACTION_SELECTED", f"Action selected: {action.op.value}", metadata={"op": action.op.value, "step": self._turn_count})
 
             # 6. State: VALIDATING
             self._state = GoalExecutionState.VALIDATING
@@ -430,6 +467,7 @@ class GoalExecutionOrchestrator:
                 )
                 self._history.append(entry)
                 self._consecutive_noops += 1
+                self._audit_decision_record(obs=obs, op=action.op, reason="STALE_OBS_ID", state="STALE")
                 continue
 
             resolved_target: Optional[ResolvedTarget] = None
@@ -446,12 +484,15 @@ class GoalExecutionOrchestrator:
                     )
                     self._history.append(entry)
                     self._consecutive_noops += 1
+                    self._audit_decision_record(obs=obs, op=action.op, reason="MISSING_TARGET_SPEC", state="BLOCKED")
                     continue
 
                 spec = action.target_spec if isinstance(action.target_spec, SemanticTargetSpec) else SemanticTargetSpec(**action.target_spec.model_dump())
+                emit_event("RESOLUTION_STARTED", f"Resolving semantic target spec for {action.op.value}", metadata={"op": action.op.value})
                 resolution = resolve_semantic(obs, spec)
 
                 if resolution.kind == "STALE":
+                    emit_event("RESOLUTION_RESULT", f"Target resolution stale: {resolution.reason}", status="STALE", metadata={"kind": "STALE", "reason": resolution.reason})
                     entry = HistoryEntry(
                         step=self._turn_count,
                         op=action.op,
@@ -462,15 +503,18 @@ class GoalExecutionOrchestrator:
                     )
                     self._history.append(entry)
                     self._consecutive_noops += 1
+                    self._audit_decision_record(obs=obs, op=action.op, reason=resolution.reason, state="STALE")
                     continue
 
                 if resolution.reason == "AMBIGUOUS_TARGET" or resolution.kind == "AMBIGUOUS_TARGET":
+                    emit_event("RESOLUTION_RESULT", "Target resolution ambiguous", status="AMBIGUOUS", metadata={"kind": "AMBIGUOUS_TARGET"})
                     ask_dec = AskDecision(
                         question=f"Multiple controls match {spec.role}/{spec.label}. Which one?",
                         reason="AMBIGUOUS_TARGET"
                     )
                     self._state = GoalExecutionState.WAITING_FOR_USER
                     self._record_audit_event("CLARIFICATION_REQUESTED", {"reason": "AMBIGUOUS_TARGET"})
+                    self._audit_decision_record(obs=obs, op=action.op, reason="AMBIGUOUS_TARGET", state="ASKING")
                     return self._make_result(
                         GoalExecutionState.WAITING_FOR_USER,
                         "ASK: AMBIGUOUS_TARGET",
@@ -478,6 +522,7 @@ class GoalExecutionOrchestrator:
                     )
 
                 if resolution.kind != "RESOLVED" or not resolution.target:
+                    emit_event("RESOLUTION_RESULT", f"Target resolution failed: {resolution.reason or 'TARGET_NOT_FOUND'}", status="FAILED", metadata={"kind": resolution.kind, "reason": resolution.reason})
                     entry = HistoryEntry(
                         step=self._turn_count,
                         op=action.op,
@@ -488,15 +533,31 @@ class GoalExecutionOrchestrator:
                     )
                     self._history.append(entry)
                     self._consecutive_noops += 1
+                    self._audit_decision_record(obs=obs, op=action.op, reason=resolution.reason or "TARGET_NOT_FOUND", state="FAILED")
                     continue
 
                 resolved_target = resolution.target
+                lbl = (resolved_target.target.label if resolved_target.target else None) or (resolved_target.target.role if resolved_target.target else "target")
+                role = resolved_target.target.role if resolved_target.target else "target"
+                emit_event(
+                    "RESOLUTION_RESULT",
+                    f"Target resolved: {lbl} (capability: {action.op.value})",
+                    status="SUCCESS",
+                    metadata={"target": lbl, "role": role, "capability": action.op.value}
+                )
 
             self._record_audit_event("ACTION_VALIDATED", {"op": action.op.value, "step": self._turn_count})
 
             # 7. Evaluate Code-Owned Safety Gate
             gate_ctx = context_for(action.op, action.args, resolved_target, obs, self._allowed_apps)
+            print(f"6 {get_active_raw_command()}", flush=True)
             gate = evaluate(gate_ctx, self._policy)
+            emit_event(
+                "SAFETY_GATE",
+                f"Safety gate decision: {gate.outcome.value} - {gate.reason}",
+                status=gate.outcome.value,
+                metadata={"outcome": gate.outcome.value, "reason": gate.reason}
+            )
 
             if gate.outcome != GateOutcome.ALLOW:
                 entry = HistoryEntry(
@@ -517,6 +578,7 @@ class GoalExecutionOrchestrator:
                         reason="GATE_CONFIRMATION_REQUIRED"
                     )
                     self._state = GoalExecutionState.WAITING_FOR_USER
+                    self._audit_decision_record(obs=obs, op=action.op, target=resolved_target, reason=gate.reason, gate=gate, state="ASKING")
                     return self._make_result(
                         GoalExecutionState.WAITING_FOR_USER,
                         f"ASK: {gate.reason}",
@@ -524,6 +586,7 @@ class GoalExecutionOrchestrator:
                     )
 
                 self._state = GoalExecutionState.BLOCKED
+                self._audit_decision_record(obs=obs, op=action.op, target=resolved_target, reason=gate.reason, gate=gate, state="BLOCKED")
                 return self._make_result(
                     GoalExecutionState.BLOCKED,
                     f"BLOCKED: {gate.reason}"
@@ -531,6 +594,7 @@ class GoalExecutionOrchestrator:
 
             # 8. State: EXECUTING (via Signed Worker Substrate)
             self._state = GoalExecutionState.EXECUTING
+            emit_event("EXECUTION_STARTED", f"Executing action {action.op.value}", metadata={"op": action.op.value, "step": self._turn_count})
             req = ActionRequest(
                 session_id=f"sess-goal-{self._active_request.goal_id[:8]}-{self._turn_count}",
                 step=self._turn_count,
@@ -560,6 +624,7 @@ class GoalExecutionOrchestrator:
                 return cross_check(readings)
 
             try:
+                print(f"7 {get_active_raw_command()}", flush=True)
                 res, fresh_obs = execute_action(
                     req,
                     utterance=current_goal_text,
@@ -572,11 +637,20 @@ class GoalExecutionOrchestrator:
                     recheck_frontmost=_recheck_fm
                 )
             except Exception as e:
+                emit_event("EXCEPTION", f"Worker execution exception: {str(e)}", status="ERROR")
                 self._state = GoalExecutionState.FAILED
                 return self._make_result(
                     GoalExecutionState.FAILED,
                     f"WORKER_EXCEPTION: worker failed during execution: {str(e)}"
                 )
+
+            emit_event("EXECUTION_RESULT", f"Execution result: {res.status.value}", status=res.status.value, metadata={"status": res.status.value, "noop": res.noop})
+            audit_rec = record_for_result(req, res, source="plan", step=self._turn_count, app=obs.app, obs=obs)
+            self._write_step_log(audit_rec)
+
+            if res.execution is not ExecutionStatus.NOT_EXECUTED:
+                self._executed_obs_ids.add(obs.obs_id)
+                self._last_action_timestamp = res.executed_end or res.requested_at or self._clock()
 
             # 9. State: VERIFYING & Record History
             self._state = GoalExecutionState.VERIFYING
@@ -590,6 +664,7 @@ class GoalExecutionOrchestrator:
             )
             self._history.append(entry)
             self._record_audit_event("ACTION_EXECUTED", {"op": action.op.value, "status": res.status.value, "verification": res.verification.value})
+            emit_event("VERIFICATION_RESULT", f"Verification result: {res.verification.value}", status=res.verification.value, metadata={"verification": res.verification.value})
 
             if res.noop or res.status in (ActionStatus.FAILED, ActionStatus.STALE, ActionStatus.TIMEOUT):
                 self._consecutive_noops += 1
@@ -598,6 +673,8 @@ class GoalExecutionOrchestrator:
 
             # State: WAITING_FOR_REOBSERVATION before next turn loop iteration
             self._state = GoalExecutionState.WAITING_FOR_REOBSERVATION
+            emit_event("REOBSERVATION", f"Reobserving UI state after step {self._turn_count}", metadata={"obs_id": obs.obs_id})
+            emit_event("REPLAN", f"Replanning from fresh observation", metadata={"step": self._turn_count})
 
         # Budget exceeded turn limit
         self._state = GoalExecutionState.BUDGET_EXCEEDED
@@ -644,10 +721,18 @@ class GoalExecutionOrchestrator:
 
         if status == GoalExecutionState.COMPLETED:
             self._record_audit_event("GOAL_COMPLETED", {"goal_id": goal_id})
-        elif status in (GoalExecutionState.FAILED, GoalExecutionState.CANNOT_PROCEED, GoalExecutionState.BUDGET_EXCEEDED):
-            self._record_audit_event("GOAL_FAILED", {"goal_id": goal_id, "reason": reason[:100]})
+            emit_event("COMMAND_COMPLETED", f"Command completed: {reason}", status="SUCCESS", request_id=goal_id, session_id=session_id)
         elif status == GoalExecutionState.BLOCKED:
             self._record_audit_event("GOAL_BLOCKED", {"goal_id": goal_id, "reason": reason[:100]})
+            emit_event("COMMAND_BLOCKED", f"Command blocked: {reason}", status="BLOCKED", request_id=goal_id, session_id=session_id)
+        elif status == GoalExecutionState.WAITING_FOR_USER:
+            emit_event("COMMAND_NEEDS_CLARIFICATION", f"Clarification requested: {reason}", status="WAITING_FOR_USER", request_id=goal_id, session_id=session_id)
+        elif status == GoalExecutionState.BUDGET_EXCEEDED:
+            self._record_audit_event("GOAL_FAILED", {"goal_id": goal_id, "reason": reason[:100]})
+            emit_event("TIMEOUT", f"Execution timeout/budget exceeded: {reason}", status="TIMEOUT", request_id=goal_id, session_id=session_id)
+        elif status in (GoalExecutionState.FAILED, GoalExecutionState.CANNOT_PROCEED, GoalExecutionState.CANCELLED):
+            self._record_audit_event("GOAL_FAILED", {"goal_id": goal_id, "reason": reason[:100]})
+            emit_event("COMMAND_FAILED", f"Command failed: {reason}", status="FAILED", request_id=goal_id, session_id=session_id)
 
         return GoalExecutionResult(
             goal_id=goal_id,
@@ -670,3 +755,42 @@ class GoalExecutionOrchestrator:
             "goal_id": self._active_request.goal_id if self._active_request else "",
             "details": safe_details
         })
+
+    def _audit_decision_record(
+        self,
+        obs: Optional[SystemObservation],
+        op: Optional[Union[Op, str]] = None,
+        target: Optional[ResolvedTarget] = None,
+        reason: Optional[str] = None,
+        gate: Optional[GateDecision] = None,
+        state: Optional[str] = None,
+    ) -> None:
+        if self._step_log is None or obs is None:
+            return
+        goal_id = self._active_request.goal_id if self._active_request else "unknown"
+        op_str = op.value if isinstance(op, Op) else (op if isinstance(op, str) else None)
+        target_obj = target.target if target is not None else None
+        state_str = state or self._state.value
+        rec = record_for_decision(
+            session_id=goal_id,
+            step=self._turn_count,
+            source="plan",
+            op=op_str,
+            target=target_obj,
+            app=obs.app,
+            state=state_str,
+            reason=reason,
+            obs=obs,
+            gate=gate,
+        )
+        self._write_step_log(rec)
+
+    def _write_step_log(self, record: Any) -> None:
+        if self._step_log is None:
+            return
+        try:
+            if hasattr(self._step_log, "ready") and not self._step_log.ready():
+                return
+            self._step_log.write(record)
+        except Exception:
+            pass

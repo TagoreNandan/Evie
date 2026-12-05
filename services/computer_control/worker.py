@@ -25,9 +25,12 @@ the worker re-checks freshness and the gate itself and executes only the validat
 """
 
 import json
+import logging
 import os
 import select
 import subprocess
+
+logger = logging.getLogger(__name__)
 import sys
 import time
 from enum import Enum
@@ -170,20 +173,67 @@ class WorkerExited(RuntimeError):
     pass
 
 
+_CACHED_PYTHON_BIN: Optional[str] = None
+
+
+def _find_python_executable() -> str:
+    global _CACHED_PYTHON_BIN
+    if _CACHED_PYTHON_BIN is not None:
+        return _CACHED_PYTHON_BIN
+    venv_py = os.path.join(str(PROJECT_ROOT), ".venv", "bin", "python")
+    candidates = [sys.executable, venv_py, "/opt/miniconda3/bin/python3", "/usr/bin/python3", "/opt/homebrew/bin/python3"]
+    for py in candidates:
+        if not py or not os.path.exists(py):
+            continue
+        try:
+            res = subprocess.run([py, "-c", "import AppKit, Quartz, ApplicationServices; print('OK')"], capture_output=True, timeout=2.0)
+            if res.returncode == 0:
+                _CACHED_PYTHON_BIN = py
+                return py
+        except Exception:
+            pass
+    _CACHED_PYTHON_BIN = sys.executable
+    return sys.executable
+
+
 class _PopenHandle:
-    """The real worker process. Fixed argv, no shell; stderr discarded so it cannot block the pipe."""
+    """The real worker process. Fixed argv, no shell; routes stderr to worker_crash.log so tracebacks are never swallowed."""
 
     def __init__(self):
+        python_bin = _find_python_executable()
+        logger.info("Launching ComputerControlWorker subprocess with python: %s", python_bin)
+        self.crash_log_path = os.path.join(str(PROJECT_ROOT), "worker_crash.log")
+        self._log_file = open(self.crash_log_path, "a", encoding="utf-8")
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", WORKER_MODULE], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, cwd=str(PROJECT_ROOT), shell=False, close_fds=True,
+            [python_bin, "-m", WORKER_MODULE], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=self._log_file, cwd=str(PROJECT_ROOT), shell=False, close_fds=True,
         )
         self.pid = self.proc.pid
         self._buf = b""
 
+    def _get_recent_crash_log(self, max_chars: int = 2000) -> str:
+        try:
+            self._log_file.flush()
+            if os.path.exists(self.crash_log_path):
+                with open(self.crash_log_path, "r", encoding="utf-8") as f:
+                    content = f.read()
+                    return content[-max_chars:] if len(content) > max_chars else content
+        except Exception:
+            pass
+        return ""
+
     def send(self, message: Dict[str, Any]) -> None:
-        self.proc.stdin.write((json.dumps(message) + "\n").encode())
-        self.proc.stdin.flush()
+        try:
+            payload = (json.dumps(message) + "\n").encode()
+            self.proc.stdin.write(payload)
+            self.proc.stdin.flush()
+        except (BrokenPipeError, OSError) as e:
+            code = self.proc.poll()
+            crash_text = self._get_recent_crash_log()
+            log_msg = f"[WORKER CRASH] Subprocess (PID {self.pid}) terminated with exit code {code}.\nRecent crash log:\n{crash_text}"
+            print(log_msg, file=sys.stderr, flush=True)
+            logger.error(log_msg)
+            raise WorkerExited(f"BrokenPipeError writing to worker (exit code {code}): {crash_text}") from e
 
     def receive(self, timeout_s: float) -> Optional[Dict[str, Any]]:
         deadline = time.monotonic() + timeout_s
@@ -197,7 +247,12 @@ class _PopenHandle:
                 return None
             chunk = os.read(fd, 65536)
             if not chunk:
-                raise WorkerExited("worker closed its output")
+                code = self.proc.poll()
+                crash_text = self._get_recent_crash_log()
+                log_msg = f"[WORKER EXITED] Subprocess (PID {self.pid}) closed output with exit code {code}.\nRecent crash log:\n{crash_text}"
+                print(log_msg, file=sys.stderr, flush=True)
+                logger.error(log_msg)
+                raise WorkerExited(f"worker closed its output (exit code {code}): {crash_text}")
             self._buf += chunk
             if len(self._buf) > MAX_LINE_BYTES:
                 raise ValueError("worker message too large")
@@ -235,13 +290,13 @@ class ComputerControlWorker:
     """Lifecycle of the one worker process: start -> READY / NOT_READY / FAILED -> stop -> STOPPED."""
 
     def __init__(self, *, launcher: Callable[[], WorkerHandle] = _PopenHandle, start_timeout_s: float = 20.0,
-                 probe_timeout_s: float = 20.0, stop_timeout_s: float = 5.0, observe_timeout_s: float = 60.0,
-                 act_timeout_s: float = 60.0):
+                 probe_timeout_s: float = 20.0, stop_timeout_s: float = 5.0, observe_timeout_s: float = 15.0,
+                 act_timeout_s: float = 15.0):
         self._launcher = launcher
         self.start_timeout_s = start_timeout_s
         self.probe_timeout_s = probe_timeout_s
-        self.observe_timeout_s = observe_timeout_s   # > settle budget (20 s) + walk budget (15 s)
-        self.act_timeout_s = act_timeout_s           # action + settle + the post-action re-observation
+        self.observe_timeout_s = observe_timeout_s
+        self.act_timeout_s = act_timeout_s
         self.stop_timeout_s = stop_timeout_s
         self._handle: Optional[WorkerHandle] = None
         self._status = WorkerStatus(state=WorkerState.NEW)
@@ -258,6 +313,24 @@ class ComputerControlWorker:
         status = self._set(WorkerState.FAILED, failure=reason[:200])
         self._reap()
         return status
+
+    def _recycle_worker(self, reason: str) -> None:
+        """Recycle worker handle when a call times out, restoring READY state if probe succeeds."""
+        logger.warning("Recycling worker process due to timeout: %s", reason)
+        self._reap()
+        self._handle = None
+        if self._launcher is None:
+            return
+        try:
+            self._handle = self._launcher()
+            self._set(WorkerState.STARTING, pid=self._handle.pid)
+            hello = self._receive(self.start_timeout_s)
+            if hello and isinstance(hello, Hello):
+                self._await_probe(self.probe_timeout_s)
+            else:
+                self._fail(f"RECYCLE_FAILED:{reason}")
+        except Exception as e:
+            self._fail(f"RECYCLE_EXCEPTION:{reason}:{type(e).__name__}")
 
     def _receive(self, timeout_s: float):
         raw = self._handle.receive(timeout_s)
@@ -330,7 +403,7 @@ class ComputerControlWorker:
             self._fail("PROTOCOL_ERROR")
             return ObserveResult(status="ERROR", reason="PROTOCOL_ERROR")
         if msg is None:
-            self._fail("OBSERVE_TIMEOUT")
+            self._recycle_worker("OBSERVE_TIMEOUT")
             return ObserveResult(status="ERROR", reason="OBSERVE_TIMEOUT")
         if isinstance(msg, WorkerErrorMsg):
             return ObserveResult(status="ERROR", reason=msg.error)
@@ -374,8 +447,8 @@ class ComputerControlWorker:
             self._fail("PROTOCOL_ERROR")
             raise RuntimeError("protocol error during an action; outcome unknown") from None
         if msg is None:
-            self._fail("ACT_TIMEOUT")
-            raise TimeoutError("no action result; outcome unknown (the action may have run)")
+            self._recycle_worker("ACT_TIMEOUT")
+            raise TimeoutError("no action result; outcome unknown (the action timed out)")
         if isinstance(msg, WorkerErrorMsg):
             self._fail(f"WORKER_ERROR:{msg.error}")
             raise WorkerActionError(msg.error)

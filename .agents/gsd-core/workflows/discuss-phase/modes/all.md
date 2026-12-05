@@ -28,3 +28,6 @@ full interactive control over each individual question.
   auto-advance to plan/execute (chain semantics).
 - `--all --batch` / `--all --text` / `--all --analyze`: layered overlays
   apply during discussion as documented in their respective files.
+
+
+

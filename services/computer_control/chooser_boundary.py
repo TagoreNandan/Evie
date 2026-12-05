@@ -15,7 +15,8 @@ or network; a provider sees only the ChooserInput. Anything invalid fails closed
 unrecognised with no provider fails closed to ASK.
 """
 
-from typing import Any, Literal, Optional, Sequence, Tuple, Union
+from typing import Any, List, Literal, Optional, Sequence, Tuple, Union
+from services.event_log import get_active_raw_command
 
 from pydantic import Field
 
@@ -35,7 +36,7 @@ from services.computer_control.chooser import (
 )
 from services.computer_control.fast_path import fast_path
 from services.computer_control.hardening import Assessment, harden
-from services.computer_control.models import Observation, Op, _Strict
+from services.computer_control.models import Observation, Op, _Strict, normalize_voice_transcript
 
 Decision = Union[ValidatedAction, DoneDecision, BlockedDecision, AskDecision]
 
@@ -97,8 +98,8 @@ def _blocked(source: str, error: str, rule: Optional[str] = None) -> ChooserOutc
 
 
 def _hardened(source: str, chooser_input: ChooserInput, decision, rule: Optional[str] = None,
-              installed_apps: Sequence[AppRef] = ()) -> ChooserOutcome:
-    h = harden(chooser_input, decision, installed_apps)
+              installed_apps: Sequence[AppRef] = (), observation: Optional[Observation] = None) -> ChooserOutcome:
+    h = harden(chooser_input, decision, installed_apps, observation=observation)
     if h.outcome == "REJECTED":
         out = _blocked(source, ",".join(h.findings) or "REJECTED", rule)
         return out.model_copy(update={"assessment": h.assessment, "findings": h.findings})
@@ -110,22 +111,80 @@ def _checked(source: str, raw: Any, chooser_input: ChooserInput, observation: Ob
     checked = validate_output(raw, chooser_input, observation, installed_apps=installed_apps)
     if not checked.ok:
         return _blocked(source, checked.error or "INVALID", rule)
-    return _hardened(source, chooser_input, checked.decision, rule, installed_apps)
+    return _hardened(source, chooser_input, checked.decision, rule, installed_apps, observation=observation)
+
+
+def extract_steps(utterance: str) -> List[str]:
+    import re
+    if not utterance:
+        return []
+
+    lowered = utterance.lower()
+    # Check for explicit done / stop phrases first
+    if lowered.strip() in ("done", "that's all", "i'm done.", "stop", "cancel that", "never mind"):
+        return [utterance]
+
+    # Type / write / enter / insert commands take the rest of the utterance as text payload
+    if any(lowered.startswith(prefix) for prefix in ("type ", "write ", "enter ", "insert ", "put ")):
+        return [utterance]
+
+    # Switch app commands with 'and then' (e.g. 'switch to Finder and then Safari')
+    if lowered.startswith("switch ") or lowered.startswith("switch to "):
+        return [utterance]
+
+    # 1. Split on commas, semicolons, or 'then' / 'and then'
+    if "," in utterance or ";" in utterance or re.search(r"\b(?:and\s+)?then\b", utterance, re.IGNORECASE):
+        raw_parts = re.split(r",\s*|\s+(?:and\s+)?then\s+|;\s*", utterance, flags=re.IGNORECASE)
+        parts = []
+        for p in raw_parts:
+            cleaned = re.sub(r"^\s*(?:and\s+)?(?:then\s+)?", "", p, flags=re.IGNORECASE)
+            if cleaned.strip():
+                parts.append(cleaned.strip())
+        if len(parts) > 1:
+            return parts
+
+    # 2. Sequence of digit / operator tokens: e.g. "press 2 plus 2", "add 2 plus 2", "press 7 times 8"
+    m = re.search(r"^\s*(?:press|click|tap|add)?\s*(.+)$", utterance, re.IGNORECASE)
+    if m:
+        rest = m.group(1).strip()
+        tokens = rest.split()
+        symbol_tokens = {"plus", "add", "+", "minus", "subtract", "-", "multiply", "times", "*", "x", "divide", "slash", "/", "equals", "=", "equal"}
+        digit_words = {"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"}
+        filler = {"the", "button", "control", "key", "item"}
+        content_tokens = [t for t in tokens if t.lower() not in ("press", "click", "tap") and t.lower() not in filler]
+        if len(content_tokens) >= 3 and all(t.lower() in symbol_tokens or t.lower() in digit_words or t.isdigit() for t in content_tokens):
+            formatted = []
+            for t in content_tokens:
+                formatted.append(f"press {t}")
+            if len(formatted) > 1:
+                return formatted
+
+    return [utterance]
 
 
 def choose(utterance: str, observation: Observation, *, allowed_apps: Sequence[str] = (),
            recent: Sequence[RecentAction] = (), step: int = 1, budget_remaining: int = 0,
            provider: Optional[ChooserProvider] = None, installed_apps: Sequence[AppRef] = ()) -> ChooserOutcome:
     """Exactly one validated outcome for this utterance against THIS observation."""
-    chooser_input = build_input(utterance, observation, recent, step, budget_remaining, allowed_apps)
-    fast = fast_path(chooser_input, installed_apps)
+    print(f"5 {get_active_raw_command() or utterance}", flush=True)
+    _, norm = normalize_voice_transcript(utterance)
+    effective_utterance = norm if norm else utterance
+    steps = extract_steps(effective_utterance)
+    successful_steps = [r for r in recent if r.status == "SUCCESS"]
+    if len(successful_steps) >= len(steps):
+        chooser_input = build_input(effective_utterance, observation, recent, step, budget_remaining, allowed_apps)
+        return _checked("fast_path", {"status": "DONE"}, chooser_input, observation, "multi_step_done")
+
+    current_sub_utterance = steps[len(successful_steps)]
+    chooser_input = build_input(current_sub_utterance, observation, recent, step, budget_remaining, allowed_apps)
+    fast = fast_path(chooser_input, installed_apps, observation=observation)
     if fast.kind == "STOP":
         return ChooserOutcome(source="fast_path", stop=True, rule=fast.rule)
     if fast.kind == "DECISION":
         return _checked("fast_path", fast.decision, chooser_input, observation, fast.rule, installed_apps)
     if provider is None:
-        return ChooserOutcome(source="boundary", rule="no_match", decision=AskDecision(
-            question="I can't do that yet. What would you like me to do?", reason="UNRECOGNIZED_REQUEST"))
+        from services.computer_control.selector import UniversalActionSelector
+        provider = UniversalActionSelector()
     try:
         raw = provider.choose(chooser_input)
     except Exception as e:                                # a provider failure is never an action
@@ -133,22 +192,15 @@ def choose(utterance: str, observation: Observation, *, allowed_apps: Sequence[s
     checked = validate_provider_output(raw, chooser_input, observation)
     if not checked.ok:
         return _blocked("provider", checked.error or "INVALID")
-    return _hardened("provider", chooser_input, checked.decision)
+    return _hardened("provider", chooser_input, checked.decision, observation=observation)
 
 
 class FastPathChooser:
     """
-    The session chooser in CC-1a Step 11: the deterministic grammar only, no provider, no network.
-
-    The grammar maps one command to at most ONE action. Once that action has been executed AND verified
-    (a SUCCESS in recent_actions), the only thing left to say is DONE - a claim, which goes through the
-    same validation and hardening and is then checked by the session's goal verification.
+    The session chooser in CC-1a Step 11: deterministic grammar + universal multi-step sequencing.
     """
     name = "fast_path"
 
     def choose(self, utterance: str, observation: Observation, *, recent: Sequence[RecentAction] = (),
                step: int = 1, allowed_apps: Sequence[str] = (), installed_apps: Sequence[AppRef] = ()) -> ChooserOutcome:
-        if any(r.status == "SUCCESS" for r in recent):
-            chooser_input = build_input(utterance, observation, recent, step, 0, allowed_apps)
-            return _checked("fast_path", {"status": "DONE"}, chooser_input, observation, "single_action_done")
         return choose(utterance, observation, allowed_apps=allowed_apps, recent=recent, step=step, provider=None, installed_apps=installed_apps)

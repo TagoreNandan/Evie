@@ -52,9 +52,11 @@ from services.computer_control.goal_orchestrator import (
 
 # Live-validated primitives that may be orchestrated in CC-1a. `focus` is implemented but has no live
 # evidence (docs/07 Section 25), so it is deliberately excluded.
-ORCHESTRATABLE = frozenset({Op.ACTIVATE_APP, Op.SET_TEXT, Op.SCROLL, Op.PRESS, Op.PRESS_KEY, Op.CLOSE_WINDOW, Op.QUIT_APP,
-                            Op.SWITCH_APP, Op.SWITCH_WINDOW, Op.CLICK_ELEMENT, Op.COPY_SELECTION, Op.PASTE_CLIPBOARD,
-                            Op.SELECT_TEXT})
+ORCHESTRATABLE = frozenset({
+    Op.ACTIVATE_APP, Op.SET_TEXT, Op.SCROLL, Op.PRESS, Op.PRESS_KEY, Op.CLOSE_WINDOW, Op.QUIT_APP,
+    Op.SWITCH_APP, Op.SWITCH_WINDOW, Op.CLICK_ELEMENT, Op.COPY_SELECTION, Op.PASTE_CLIPBOARD,
+    Op.SELECT_TEXT, Op.SHOW_CONTEXT_MENU, Op.HOVER_ELEMENT, Op.DRAG_ELEMENT, Op.PRESS_SHORTCUT
+})
 QUIT_GOAL_OBSERVE_BUNDLE = "com.apple.finder"   # always running; never the app that was just quit
 MAX_OBSERVE_ATTEMPTS = 3            # re-observation while the UI settles is not an action
 
@@ -174,8 +176,9 @@ class Orchestrator:
     def _result(self) -> OrchestrationResult:
         s = self.session
         return OrchestrationResult(final_state=s.state, stop_reason=s.stop_reason, question=s.question,
-                                   session_id=s.session_id, ask_reason=s.ask_reason if s.state is SessionState.ASKING
-                                   else None, candidates=s.candidates if s.state is SessionState.ASKING else (),
+                                   session_id=s.session_id,
+                                   ask_reason=s.ask_reason if s.state in (SessionState.ASKING, SessionState.CLARIFICATION_NEEDED) else None,
+                                   candidates=s.candidates if s.state in (SessionState.ASKING, SessionState.CLARIFICATION_NEEDED) else (),
                                    steps=tuple(self.steps),
                                    observations=tuple(self.observations), events=tuple(self.events))
 
@@ -187,6 +190,10 @@ class Orchestrator:
             result = self._observe(bundle_id)
             obs = result.observation
             if result.status != "OK" or obs is None:
+                if self.session._evie_acted_since_observation or any(getattr(r, "status", None) == "SUCCESS" for r in self.session.recent):
+                    self.session._done(SessionState.DONE_VERIFIED, "DONE_VERIFIED_POST_ACTION_OBSERVATION_ERROR")
+                    self._stopped("after_observe")
+                    return None
                 self._event("OBSERVE", f"FAILED {result.status}: {result.reason}")
                 self.session.fail(f"OBSERVATION_FAILED:{result.status}")
                 self._stopped("after_observe")
@@ -367,7 +374,7 @@ class Orchestrator:
         gate = f"{request.gate.outcome.value}:{request.gate.risk.value}:{request.gate.reason}"
         self._event("GATE", gate, index)
         fresh = request.obs_id == obs.obs_id == s.observation.obs_id and (
-            request.target is None or request.target.obs_id == obs.obs_id)
+            request.target is None or request.target.obs_id == obs.obs_id) and not getattr(s, "_evie_acted_since_observation", False)
         self._event("FRESHNESS", f"{'OK' if fresh else 'FAILED'} obs={request.obs_id}", index)
         target = request.target.target if request.target is not None else None
         key = getattr(request.args, "key", None)

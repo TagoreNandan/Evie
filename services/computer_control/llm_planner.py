@@ -22,6 +22,7 @@ import re
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
+from services.event_log import get_active_raw_command
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -389,6 +390,7 @@ class LLMPlannerProvider(PlannerProvider):
         self.transport = transport or default_httpx_transport
 
     def choose_action(self, planner_input: PlannerInput) -> PlannerOutput:
+        print(f"5 {get_active_raw_command() or planner_input.goal}", flush=True)
         # Check environment toggle
         if os.environ.get("EVIE_LLM_PLANNER", "on").lower() in ("off", "0", "false"):
             return PlannerOutput(decision=CannotProceedDecision(

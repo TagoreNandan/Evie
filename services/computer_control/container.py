@@ -179,6 +179,15 @@ def initialize_production_container(
     """
     Constructs and registers the global production computer control container graph.
     """
+    from services.computer_control.llm_planner import default_httpx_transport
+    from services.computer_control.semantic_grounder import UniversalSemanticTargetGrounder, set_default_grounder
+
+    grounder_config = llm_config or LLMPlannerConfig()
+    set_default_grounder(UniversalSemanticTargetGrounder(
+        llm_transport=default_httpx_transport,
+        config=grounder_config
+    ))
+
     planner: PlannerProvider
     if llm_config and llm_config.api_key:
         planner = LLMPlannerProvider(config=llm_config)

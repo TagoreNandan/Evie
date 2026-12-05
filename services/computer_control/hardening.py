@@ -35,7 +35,7 @@ from services.computer_control.chooser import (
     ValidatedAction,
 )
 from services.computer_control.fast_path import control_name, fast_path, in_actionable_window, text_payload_span
-from services.computer_control.models import Op, SetTextArgs, _Strict, normalize
+from services.computer_control.models import Observation, Op, SetTextArgs, _Strict, normalize
 
 Decision = Union[ValidatedAction, DoneDecision, BlockedDecision, AskDecision]
 Assessment = Literal["VALID", "MODEL_OUTPUT_INVALID", "MODEL_OUTPUT_AMBIGUOUS", "MODEL_OUTPUT_INCORRECT"]
@@ -61,7 +61,8 @@ def _ask(reason: str, question: str, candidates=()) -> AskDecision:
     return AskDecision(question=question, reason=reason, candidates=tuple(candidates)[:10])
 
 
-def harden(chooser_input: ChooserInput, decision: Decision, installed_apps: Sequence[AppRef] = ()) -> HardenedChooserOutput:
+def harden(chooser_input: ChooserInput, decision: Decision, installed_apps: Sequence[AppRef] = (),
+           observation: Optional[Observation] = None) -> HardenedChooserOutput:
     """Semantic hardening of ONE already schema-validated decision. Pure and deterministic."""
     if not isinstance(decision, ValidatedAction):
         return HardenedChooserOutput(assessment="VALID", outcome=_outcome(decision), decision=decision)
@@ -77,7 +78,7 @@ def harden(chooser_input: ChooserInput, decision: Decision, installed_apps: Sequ
                                          findings=("TARGET_NOT_IN_OBSERVATION",))
 
     # 2. deterministic precedence: a model ACTION cannot override a grammar-level BLOCKED / ASK / STOP
-    fast = fast_path(ci, installed_apps)
+    fast = fast_path(ci, installed_apps, observation=observation)
     if fast.kind == "STOP":
         return HardenedChooserOutput(assessment="MODEL_OUTPUT_INCORRECT", outcome="REJECTED",
                                      findings=("STOP_PHRASE_NOT_AN_ACTION",))
@@ -110,15 +111,20 @@ def harden(chooser_input: ChooserInput, decision: Decision, installed_apps: Sequ
         eligible = [x for x in ci.targets if op.value in x.ops and not x.secure and x.enabled is not False
                     and (x.role, x.subrole, control_name(x)) == identity and in_actionable_window(ci, x)]
         if len(eligible) > 1:
-            # the USER must name the identifier; a unique identifier the model picked on its own is still a tie-break
+            # the USER must name the identifier, ordinal, or spatial anchor to break a tie between duplicate controls
             explicit_id = (t.identifier is not None and sum(x.identifier == t.identifier for x in ci.targets) == 1
                            and normalize(t.identifier) in normalize(ci.utterance))
-            if not explicit_id:
+            explicit_ordinal = any(w in (normalize(ci.utterance) or "") for w in (
+                "first", "1st", "second", "2nd", "third", "3rd", "fourth", "4th", "fifth", "5th",
+                "sixth", "6th", "seventh", "7th", "eighth", "8th", "ninth", "9th", "tenth", "10th",
+                "next to", "under", "below", "above", "left of", "right of"
+            ))
+            if not (explicit_id or explicit_ordinal):
                 return HardenedChooserOutput(
                     assessment="MODEL_OUTPUT_AMBIGUOUS", outcome="ASK", findings=("AMBIGUOUS_TARGET",),
                     decision=_ask("AMBIGUOUS_TARGET", "More than one matching control. Which one?",
                                   [x.index for x in eligible]))
-            findings.append("DISAMBIGUATED_BY_UNIQUE_IDENTIFIER")
+            findings.append("DISAMBIGUATED_BY_UNIQUE_IDENTIFIER" if explicit_id else "DISAMBIGUATED_BY_ORDINAL_OR_POSITIONAL")
 
     # 4. text provenance: derive the exact span in code when the grammar makes it deterministic
     if op is Op.SET_TEXT:

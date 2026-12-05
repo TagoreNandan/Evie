@@ -16,7 +16,8 @@ from typing import Any, Dict, Optional, Tuple
 
 from pydantic import Field, model_validator
 
-from services.computer_control.models import _Strict
+from services.event_log import emit_event, get_event_log, set_active_raw_command
+from services.computer_control.models import _Strict, normalize_voice_transcript
 from services.computer_control.planner import AskDecision
 from services.computer_control.goal_orchestrator import (
     GoalExecutionOrchestrator, GoalExecutionResult, GoalExecutionState, GoalRequest
@@ -63,6 +64,8 @@ class VoiceGoalAdapter:
         """
         Validates untrusted voice text and submits it to GoalExecutionOrchestrator.
         """
+        set_active_raw_command(voice_text)
+        print(f"1 {voice_text}")
         if not voice_text or not isinstance(voice_text, str) or not voice_text.strip():
             return VoiceGoalResult(
                 goal_id=goal_id or "",
@@ -81,14 +84,25 @@ class VoiceGoalAdapter:
             )
 
         gid = goal_id if (goal_id and goal_id.strip()) else f"voice-{uuid.uuid4().hex[:8]}"
+        get_event_log().set_request_context(gid, session_id)
+
+        raw_transcript, norm_transcript = normalize_voice_transcript(text_clean)
+        emit_event("COMMAND_RECEIVED", f"Voice command received: {text_clean}", request_id=gid, session_id=session_id)
+        emit_event("TRANSCRIPT_RAW", f"Raw transcript: {raw_transcript}", request_id=gid, session_id=session_id)
+        emit_event("TRANSCRIPT_NORMALIZED", f"Normalized transcript: {norm_transcript}", request_id=gid, session_id=session_id)
+
+        req_meta = dict(metadata) if metadata else {}
+        req_meta["raw_transcript"] = raw_transcript
+        if norm_transcript != raw_transcript:
+            req_meta["normalized_transcript"] = norm_transcript
 
         # Construct normalized GoalRequest with source="voice"
         goal_req = GoalRequest(
             goal_id=gid,
-            goal_text=text_clean,
+            goal_text=norm_transcript,
             source="voice",
             session_id=session_id,
-            metadata=metadata
+            metadata=req_meta
         )
 
         orch_res = self._orchestrator.execute_goal(goal_req)

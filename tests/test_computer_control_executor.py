@@ -115,6 +115,11 @@ class FakeLive(FakeBackend):
             el.sel = (loc + len(inserted), 0)
         return self._mutate("selected_text", go)
 
+    def set_selected_range(self, el, loc, length):
+        def go():
+            el.sel = (loc, length)
+        return self._mutate("selected_range", go)
+
     def set_value_text(self, el, text):
         def go():
             el.text, el.sel = text, (len(text), 0)
@@ -128,6 +133,9 @@ class FakeLive(FakeBackend):
             for s in seg.group:
                 s.value = 1 if s is seg else 0
         return self._mutate("press", go)
+
+
+
 
 
 def textedit(text="EVIE_FIXTURE_MARKER", second_window=False, bold=False):

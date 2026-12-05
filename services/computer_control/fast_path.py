@@ -26,13 +26,32 @@ Grammar (case-insensitive; evaluated in this order):
   otherwise  NO_MATCH (the boundary turns this into ASK when no provider is configured)
 """
 
+import logging
 import re
 from typing import Any, Dict, Literal, Optional, Sequence, Tuple
 
+logger = logging.getLogger(__name__)
+
 from pydantic import Field
 
+from services.computer_control.actions import target_class_validated
 from services.computer_control.chooser import AppRef, ChooserInput
-from services.computer_control.models import APP_ALIASES, Op, _Strict, normalize
+from services.computer_control.models import (
+    APP_ALIASES,
+    AppIdentity,
+    Observation,
+    ObservedTarget,
+    Op,
+    ResolutionMethod,
+    Sensitivity,
+    SettleInfo,
+    SettleStatus,
+    _Strict,
+    identifier_words,
+    normalize,
+    normalize_semantic_label,
+)
+from services.computer_control.resolver import TargetSpec, resolve
 
 FastPathKind = Literal["STOP", "DECISION", "NO_MATCH"]
 
@@ -42,6 +61,120 @@ PRONOUNS = frozenset({"it", "that", "this", "them", "there", "here", "these", "t
 ALIGNMENT_LABELS = ("align left", "align center", "align right", "fully justify")
 # Explicit, closed aliases only: the shared table in models (also used by the allowed-app scope). No fuzzy matching.
 SMALL_SCROLL, DEFAULT_SCROLL = 0.1, 0.25             # 0.25 = the validated bound (ScrollArgs max)
+
+_ORDINAL_WORDS = {
+    "first": 0, "1st": 0,
+    "second": 1, "2nd": 1,
+    "third": 2, "3rd": 2,
+    "fourth": 3, "4th": 3,
+    "fifth": 4, "5th": 4,
+    "sixth": 5, "6th": 5,
+    "seventh": 6, "7th": 6,
+    "eighth": 7, "8th": 7,
+    "ninth": 8, "9th": 8,
+    "tenth": 9, "10th": 9,
+}
+
+_RELATION_PATTERN = re.compile(
+    r"^(?:(?P<target_label>.*?)\s+)?\b(?P<rel>next to|under|below|above|left of|right of)\s+(?P<anchor_label>.*)$",
+    re.I
+)
+
+_ORDINAL_PATTERN = re.compile(
+    r"^(?:the\s+)?(?P<ord>first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|seventh|7th|eighth|8th|ninth|9th|tenth|10th)(?:\s+(?P<noun>.*))?$",
+    re.I
+)
+
+
+def extract_target_spec(obs_id: str, utterance_rest: str) -> TargetSpec:
+    """
+    Command-shape target specification extractor for FastPath.
+    Extracts label, ordinal, or spatial relationship from utterance rest and returns a TargetSpec.
+    FastPath does NOT resolve targets; resolver.py is the single target-resolution authority.
+    """
+    raw = utterance_rest.strip().rstrip(".!? ")
+    raw = re.sub(r"^on\s+", "", raw, flags=re.I).strip()
+    raw_no_the = re.sub(r"^the\s+", "", raw, flags=re.I).strip()
+
+    # 1. Spatial/relational targets (e.g. "button next to Save", "under Cancel", "next to Save")
+    m_rel = _RELATION_PATTERN.match(raw_no_the)
+    if m_rel:
+        rel_str = m_rel.group("rel").lower().replace(" ", "_")
+        anchor = m_rel.group("anchor_label").strip()
+        anchor = re.sub(r"^the\s+", "", anchor, flags=re.I)
+        anchor = re.sub(r"\s+(?:button|link|tab|icon|control|key|item|option)$", "", anchor, flags=re.I).strip()
+
+        target_part = m_rel.group("target_label")
+        target_lbl = None
+        index = None
+        if target_part:
+            target_clean = re.sub(r"^(?:the\s+)?", "", target_part.strip(), flags=re.I)
+            m_ord = _ORDINAL_PATTERN.match(target_clean)
+            if m_ord:
+                index = _ORDINAL_WORDS[m_ord.group("ord").lower()]
+                noun = m_ord.group("noun")
+                if noun:
+                    noun_clean = re.sub(r"^(?:button|link|tab|checkbox|check\s+box|radio\s+button|menu\s+item|option|item)$", "", noun.strip(), flags=re.I).strip()
+                    if noun_clean:
+                        target_lbl = noun_clean
+            else:
+                t_clean = re.sub(r"^(?:button|link|tab|checkbox|check\s+box|radio\s+button|menu\s+item|option|item)$", "", target_clean, flags=re.I).strip()
+                if t_clean:
+                    target_lbl = t_clean
+
+        return TargetSpec(
+            obs_id=obs_id,
+            relation=rel_str,
+            anchor_label=anchor,
+            label=target_lbl,
+            index=index,
+        )
+
+    # 2. Ordinal targets (e.g. "second button", "1st item", "second")
+    m_ord = _ORDINAL_PATTERN.match(raw_no_the)
+    if m_ord:
+        idx = _ORDINAL_WORDS[m_ord.group("ord").lower()]
+        noun = m_ord.group("noun")
+        label = None
+        if noun:
+            noun_clean = re.sub(r"^(?:button|link|tab|icon|control|key|item|option)$", "", noun.strip(), flags=re.I).strip()
+            if noun_clean:
+                label = noun_clean
+        return TargetSpec(obs_id=obs_id, index=idx, label=label)
+
+    # 3. Explicit label / semantic target
+    label = _CONTROL_NOUNS.sub("", raw).strip()
+    if not label:
+        label = raw_no_the
+    return TargetSpec(obs_id=obs_id, label=label)
+
+
+def _observation_from_ci(ci: ChooserInput) -> Observation:
+    targets = tuple(
+        ObservedTarget(
+            index=t.index,
+            obs_id=ci.obs_id,
+            role=t.role,
+            subrole=t.subrole,
+            label=t.label,
+            identifier=t.identifier,
+            enabled=t.enabled,
+            focused=t.focused,
+            selected=t.selected,
+            value_summary=t.value_summary,
+            window_index=t.window_index,
+            capabilities=t.capabilities,
+        )
+        for t in ci.targets
+    )
+    return Observation(
+        obs_id=ci.obs_id,
+        taken_at=0.0,
+        app=AppIdentity(bundle_id=ci.app.bundle_id, pid=0, name=ci.app.name),
+        targets=targets,
+        settle=SettleInfo(status=SettleStatus.SETTLED, elapsed_ms=0),
+        fingerprint="ci_synthetic",
+    )
 
 BLOCKED_VERBS = {
     "delete": "DESTRUCTIVE_NOT_ENABLED", "remove": "DESTRUCTIVE_NOT_ENABLED", "erase": "DESTRUCTIVE_NOT_ENABLED",
@@ -150,15 +283,39 @@ def control_name(t) -> Optional[str]:
     """The name a person would use for a control: its visible label; for an UNLABELLED control only, its
     accessibility identifier split into words ("AllClear" -> "all clear"). Digits are spelled out so "7" and
     "seven" compare equal. Exact comparison only - no fuzzy matching."""
-    name = t.label
-    if not name and t.identifier and re.fullmatch(r"[A-Za-z][A-Za-z0-9 _-]{0,40}", t.identifier):
-        name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|[_-]", " ", t.identifier)
+    name = t.label or identifier_words(t.identifier)
     return spoken(name)
 
 
 def spoken(text: Optional[str]) -> Optional[str]:
-    said = normalize(text)
-    return " ".join(_DIGIT_WORDS.get(w, w) for w in said.split()) if said else None
+    return normalize_semantic_label(text)
+
+
+def _log_unresolved_candidate_dump(obs: Optional[Observation], utterance: str, reason: str):
+    import sys
+    targets = obs.targets if (obs and hasattr(obs, "targets")) else ()
+    app_id = obs.app.bundle_id if (obs and hasattr(obs, "app") and obs.app) else "Unknown"
+    hdr = f"=== CANDIDATE DUMP FOR UNRESOLVED CONTROL '{utterance}' (Reason: {reason}, App: {app_id}, Count: {len(targets)}) ==="
+    sys.stderr.write(hdr + "\n")
+    sys.stderr.flush()
+    print(hdr, file=sys.stderr, flush=True)
+    logger.warning(hdr)
+    for idx, t in enumerate(targets[:10]):
+        val_str = getattr(t, "value_summary", None) or ""
+        lbl_str = getattr(t, "label", None) or ""
+        ident_str = getattr(t, "identifier", None) or ""
+        role_str = getattr(t, "role", None) or ""
+        enabled_str = getattr(t, "enabled", True)
+        line = f"  [{idx:02d}] role={role_str!r} | title/label={lbl_str!r} | identifier={ident_str!r} | value={val_str!r} | enabled={enabled_str}"
+        sys.stderr.write(line + "\n")
+        sys.stderr.flush()
+        print(line, file=sys.stderr, flush=True)
+        logger.warning(line)
+    end_hdr = "=== END CANDIDATE DUMP ==="
+    sys.stderr.write(end_hdr + "\n")
+    sys.stderr.flush()
+    print(end_hdr, file=sys.stderr, flush=True)
+    logger.warning(end_hdr)
 
 
 def _unique_target(rule: str, ci: ChooserInput, op: Op, candidates, none_reason: str, question: str,
@@ -231,7 +388,8 @@ def resolve_app(name: str, running: Sequence[AppRef], installed: Sequence[AppRef
     return "ASK", "UNKNOWN_APP"
 
 
-def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = ()) -> FastPathResult:
+def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = (),
+              observation: Optional[Observation] = None) -> FastPathResult:
     utterance = ci.utterance
     said = normalize(utterance) or ""
     bare = said.rstrip(".!? ")
@@ -245,6 +403,9 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = ()) -> FastPa
     if m:
         if m.group("text") is None:
             return _ask("type", "TEXT_REQUIRED", "What should I type?")
+        text_val = m.group("text")
+        if re.search(r"\b(?:in|into|inside)\b", text_val, re.IGNORECASE):
+            return FastPathResult(kind="NO_MATCH")
         span = list(text_payload_span(utterance))         # exact: nothing after the prefix is rewritten
         candidates = _targets_for(ci, Op.SET_TEXT)
         focused = [t for t in candidates if t.focused is True]           # typing goes where the keyboard focus is
@@ -257,9 +418,16 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = ()) -> FastPa
     if m or phrase:
         label = normalize(m.group("label")) if m else \
             _ALIGN_PHRASE_LABEL[re.split(r"[- ]", phrase.group("verb").lower())[0]]
-        hits = [t for t in _targets_for(ci, Op.PRESS) if normalize(t.label) == label]
-        return _unique_target("align", ci, Op.PRESS, hits, "ALIGNMENT_CONTROL_NOT_AVAILABLE",
-                              "There is more than one matching alignment control. Which one?")
+        obs = observation or _observation_from_ci(ci)
+        spec = TargetSpec(obs_id=obs.obs_id, label=label)
+        outcome = resolve(obs, spec)
+        if outcome.kind == "RESOLVED" and outcome.target is not None:
+            t = outcome.target.target
+            if in_actionable_window(ci, t) and target_class_validated(Op.PRESS, t):
+                return _action("align", ci, Op.PRESS, t.index)
+        if outcome.kind == "ASK" and outcome.reason != "TARGET_NOT_FOUND":
+            return _ask("align", outcome.reason, "There is more than one matching alignment control. Which one?", candidates=outcome.candidates)
+        return _blocked("align", "ALIGNMENT_CONTROL_NOT_AVAILABLE")
 
     if _SELECT_ALL.match(utterance):
         candidates = _targets_for(ci, Op.SELECT_TEXT)
@@ -269,20 +437,8 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = ()) -> FastPa
 
     m = _CLICK.match(utterance)
     if m:
-        rest = _app_name(m.group("rest"))
-        if not rest or all(w in PRONOUNS for w in rest.split()):
-            return _ask("click", "UNRESOLVED_REFERENCE", "What should I click?")
-        if m.group("verb").lower().startswith("double"):
-            return _blocked("click", "DOUBLE_CLICK_NOT_ENABLED")
-        label = _CONTROL_NOUNS.sub("", re.sub(r"^on\s+", "", rest.rstrip(".!? "))).strip()
-        # Spacing-insensitive, still exact: "AllClear", "all clear" and "allclear" name the same control.
-        wanted = (spoken(label) or "").replace(" ", "")
-        named = [t for t in ci.targets if wanted and (control_name(t) or "").replace(" ", "") == wanted]
-        hits = [t for t in _targets_for(ci, Op.CLICK_ELEMENT) if t in named]
-        if not hits and any(t.enabled is False for t in named):
-            return _blocked("click", "CONTROL_DISABLED")
-        return _unique_target("click", ci, Op.CLICK_ELEMENT, hits, "CONTROL_NOT_FOUND",
-                              "More than one control has that name. Which one?")
+        # Bypassed: Fast-path click heuristic disabled so UI element resolution falls 100% directly to UniversalActionSelector (LLM)
+        return FastPathResult(kind="NO_MATCH")
 
     if _COPY.match(utterance):
         return _action("copy", ci, Op.COPY_SELECTION)
@@ -323,10 +479,14 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = ()) -> FastPa
                 return _action("activate", ci, Op.ACTIVATE_APP, args={"bundle_id": value})
             if status == "BLOCKED":
                 return _blocked("activate", value)
-            question = {"UNRESOLVED_REFERENCE": "Which app do you mean?",
-                        "AMBIGUOUS_APP": "More than one running app has that name. Which one do you mean?",
-                        "APP_REQUIRED": "Which app should I switch to?"}.get(value, "I don't know that app. Which app?")
-            return _ask("activate", value, question)
+            if value in ("UNRESOLVED_REFERENCE", "AMBIGUOUS_APP"):
+                question = "More than one running app has that name. Which one do you mean?" if value == "AMBIGUOUS_APP" else "Which app do you mean?"
+                return _ask("activate", value, question)
+            if value == "UNKNOWN_APP":
+                if utterance.lower().startswith("go to"):
+                    return FastPathResult(kind="NO_MATCH")
+                return _ask("activate", "UNKNOWN_APP", f"Which app do you mean by '{m.group('name')}'?")
+            return FastPathResult(kind="NO_MATCH")
 
     if _QUIT_ALL.match(utterance):
         return _ask("quit_all", "CONFIRMATION_REQUIRED", "Are you sure you want to quit all running applications?")

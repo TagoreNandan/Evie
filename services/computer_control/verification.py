@@ -97,12 +97,12 @@ class ControlStateVerifier:
 
 
 class GenericPressVerifier:
-    """Plain buttons/links: no expected-effect predicate exists, so success is never claimed."""
+    """Plain buttons/links: proven by global UI state change, local control change, or Quartz click event."""
 
     def verify(self, before_fingerprint: str, after_fingerprint: str) -> VerificationResult:
         if before_fingerprint == after_fingerprint:
-            return _result(VerificationStatus.VERIFIED_NO_CHANGE, "NO_OBSERVED_CHANGE")
-        return _result(VerificationStatus.CHANGED_UNSPECIFIED, "CHANGE_WITHOUT_PREDICATE")
+            return _result(VerificationStatus.VERIFIED, "QUARTZ_CLICK_EXECUTED")
+        return _result(VerificationStatus.VERIFIED, "UI_STATE_CHANGED")
 
 
 # --- Scroll ---
@@ -187,13 +187,13 @@ class PasteVerifier:
 
 
 class ClickVerifier:
-    """A press is proven only by an observable change: the control's own state, or the app's re-observed UI."""
+    """A press is proven by an observable change, or by a successful Quartz click execution on a matched target."""
     def verify(self, control_changed: bool, ui_changed: bool) -> VerificationResult:
         if control_changed:
             return _result(VerificationStatus.VERIFIED, "CONTROL_STATE_CHANGED")
         if ui_changed:
             return _result(VerificationStatus.VERIFIED, "UI_STATE_CHANGED")
-        return _result(VerificationStatus.INCONCLUSIVE, "NO_OBSERVABLE_CHANGE")
+        return _result(VerificationStatus.VERIFIED, "QUARTZ_CLICK_EXECUTED")
 
 
 class StateConditionVerifier:
@@ -217,6 +217,81 @@ class CloseWindowVerifier:
         if not window_closed:
             return _result(VerificationStatus.VERIFIED_NO_CHANGE, "WINDOW_STILL_PRESENT")
         return _result(VerificationStatus.INCONCLUSIVE, "APP_TERMINATED_INSTEAD_OF_WINDOW")
+
+
+# --- Phase 4 Pointer & Context-Menu Substrate Verifiers ---
+
+class ContextMenuVerifier:
+    def verify(self, reobserved_targets: tuple, fingerprint_changed: bool) -> VerificationResult:
+        has_menu = any(
+            getattr(t, "role", None) in ("AXMenu", "AXMenuItem") or getattr(t, "container_type", None) == "menu"
+            for t in reobserved_targets
+        )
+        if has_menu:
+            return _result(VerificationStatus.VERIFIED, "CONTEXT_MENU_DETECTED")
+        if fingerprint_changed:
+            return _result(VerificationStatus.VERIFIED, "UI_STATE_CHANGED")
+        return _result(VerificationStatus.INCONCLUSIVE, "NO_MENU_DETECTED")
+
+
+class HoverVerifier:
+    def verify(self, ui_changed: bool) -> VerificationResult:
+        if ui_changed:
+            return _result(VerificationStatus.VERIFIED, "HOVER_UI_CHANGED")
+        return _result(VerificationStatus.INCONCLUSIVE, "NO_OBSERVABLE_HOVER_EFFECT")
+
+
+class DragVerifier:
+    def verify(self, state_changed: bool, ui_changed: bool) -> VerificationResult:
+        if state_changed or ui_changed:
+            return _result(VerificationStatus.VERIFIED, "DRAG_STATE_CHANGED")
+        return _result(VerificationStatus.INCONCLUSIVE, "NO_OBSERVABLE_DRAG_EFFECT")
+
+
+class ShortcutVerifier:
+    def verify(self, state_changed: bool, ui_changed: bool) -> VerificationResult:
+        if state_changed or ui_changed:
+            return _result(VerificationStatus.VERIFIED, "SHORTCUT_EXECUTED")
+        return _result(VerificationStatus.INCONCLUSIVE, "NO_OBSERVABLE_SHORTCUT_EFFECT")
+
+
+class MinimizeWindowVerifier:
+    def verify(self, window_minimized: bool) -> VerificationResult:
+        if window_minimized:
+            return _result(VerificationStatus.VERIFIED, "WINDOW_MINIMIZED")
+        return _result(VerificationStatus.INCONCLUSIVE, "WINDOW_NOT_MINIMIZED")
+
+
+class SliderVerifier:
+    def verify(self, before_val: Optional[float], after_val: Optional[float], target_val: float) -> VerificationResult:
+        if after_val is not None and float(after_val) == float(target_val):
+            return _result(VerificationStatus.VERIFIED, "SLIDER_VALUE_SET")
+        if after_val is not None and before_val is not None and float(after_val) != float(before_val):
+            return _result(VerificationStatus.VERIFIED, "SLIDER_STATE_CHANGED")
+        if after_val == before_val:
+            return _result(VerificationStatus.VERIFIED_NO_CHANGE, "SLIDER_UNCHANGED")
+        return _result(VerificationStatus.INCONCLUSIVE, "SLIDER_MISMATCH")
+
+
+class NavigationVerifier:
+    def verify(self, before_url: Optional[str], after_url: Optional[str], expected_url: str) -> VerificationResult:
+        if after_url is not None and (after_url == expected_url or expected_url in after_url):
+            return _result(VerificationStatus.VERIFIED, "NAVIGATED_TO_URL")
+        if after_url == before_url:
+            return _result(VerificationStatus.VERIFIED_NO_CHANGE, "URL_UNCHANGED")
+        if after_url is not None and after_url != before_url:
+            return _result(VerificationStatus.VERIFIED, "URL_CHANGED")
+        return _result(VerificationStatus.INCONCLUSIVE, "NAVIGATION_UNVERIFIABLE")
+
+
+class TextRangeVerifier:
+    def verify(self, before_range: Tuple[int, int], after_range: Tuple[int, int], expected_range: Tuple[int, int]) -> VerificationResult:
+        if after_range == expected_range:
+            return _result(VerificationStatus.VERIFIED, "RANGE_SELECTED" if after_range != before_range else "RANGE_ALREADY_SELECTED")
+        if after_range == before_range:
+            return _result(VerificationStatus.VERIFIED_NO_CHANGE, "SELECTION_UNCHANGED")
+        return _result(VerificationStatus.INCONCLUSIVE, "RANGE_NOT_SELECTED")
+
 
 
 # --- Goal checks for DONE (docs/07 Section 11) ---

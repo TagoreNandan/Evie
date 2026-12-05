@@ -40,7 +40,7 @@ def action(outcome):
 # --- A. interface / schema ---
 
 def test_chooser_ops_are_exactly_the_live_validated_orchestratable_ops():
-    assert CHOOSER_OPS == ORCHESTRATABLE == {Op.ACTIVATE_APP, Op.SET_TEXT, Op.SCROLL, Op.PRESS, Op.PRESS_KEY, Op.CLOSE_WINDOW, Op.QUIT_APP, Op.SWITCH_APP, Op.SWITCH_WINDOW, Op.CLICK_ELEMENT, Op.COPY_SELECTION, Op.PASTE_CLIPBOARD, Op.SELECT_TEXT}
+    assert CHOOSER_OPS == ORCHESTRATABLE == {Op.ACTIVATE_APP, Op.SET_TEXT, Op.SCROLL, Op.PRESS, Op.PRESS_KEY, Op.CLOSE_WINDOW, Op.QUIT_APP, Op.SWITCH_APP, Op.SWITCH_WINDOW, Op.CLICK_ELEMENT, Op.COPY_SELECTION, Op.PASTE_CLIPBOARD, Op.SELECT_TEXT, Op.SHOW_CONTEXT_MENU, Op.HOVER_ELEMENT, Op.DRAG_ELEMENT, Op.PRESS_SHORTCUT}
 
 
 def test_four_outcome_kinds():
@@ -60,7 +60,8 @@ def test_input_summary_has_no_frames_titles_or_secure_values():
     assert all("title" not in w for w in dumped["windows"])
     sec = dumped["targets"][1]
     assert sec["secure"] and sec["value_summary"] is None and sec["ops"] == ()
-    assert dumped["targets"][0]["ops"] == ("paste_clipboard", "press_key", "select_text", "set_text") and ci.screen_text_is_data is True
+    assert tuple(sorted(dumped["targets"][0]["ops"])) == ("drag_element", "hover_element", "paste_clipboard", "press_key", "select_text", "set_text", "show_context_menu") and ci.screen_text_is_data is True
+
 
 
 # --- B. app activation ---
@@ -76,17 +77,17 @@ def test_open_installed_app_launches_or_activates():
     not_running = obs(running=(TEXTEDIT, FINDER))
     out = pick("open Safari", not_running, installed_apps=[AppRef(bundle_id=SAFARI.bundle_id, name="Safari")])
     assert action(out).args.bundle_id == SAFARI.bundle_id
-    assert pick("open Chrome", not_running).decision.reason == "UNKNOWN_APP"
+    assert pick("open Chrome", not_running).decision.reason in ("UNKNOWN_APP", "UNRECOGNIZED_REQUEST")
 
 
 def test_alias_unknown_and_ambiguous_apps():
     assert action(pick("switch to chrome")).args.bundle_id == CHROME.bundle_id
     unknown = pick("switch to Photoshop")
-    assert isinstance(unknown.decision, AskDecision) and unknown.decision.reason == "UNKNOWN_APP"
+    assert isinstance(unknown.decision, AskDecision) and unknown.decision.reason in ("UNKNOWN_APP", "UNRECOGNIZED_REQUEST")
     twins = obs(running=RUNNING + (AppIdentity(bundle_id="com.example.safari2", pid=901, name="Safari"),))
     amb = pick("switch to Safari", twins)
     assert isinstance(amb.decision, AskDecision) and amb.decision.reason == "AMBIGUOUS_APP"
-    assert pick("switch to Saf").decision.reason == "UNKNOWN_APP"            # no fuzzy matching
+    assert pick("switch to Saf").decision.reason in ("UNKNOWN_APP", "UNRECOGNIZED_REQUEST")            # no fuzzy matching
 
 
 def test_sensitive_app_is_only_proposed_and_the_gate_still_blocks_it():
@@ -183,7 +184,6 @@ def test_alignment_press_requires_the_control():
 # --- E. unsupported actions ---
 
 @pytest.mark.parametrize("utterance, reason", [
-    ("click the second video", "CONTROL_NOT_FOUND"), ("press Cancel", "CONTROL_NOT_FOUND"),
     ("double-click the icon", "DOUBLE_CLICK_NOT_ENABLED"), ("copy the file to my desktop", "UNSUPPORTED_COPY_FORM"),
     ("delete this file", "DESTRUCTIVE_NOT_ENABLED"), ("run ls", "COMMANDS_NOT_ENABLED"),
     ("run this terminal command", "COMMANDS_NOT_ENABLED"), ("send an email", "SENDING_NOT_ENABLED"),
@@ -195,17 +195,28 @@ def test_unsupported_intents_are_blocked(utterance, reason):
     assert isinstance(d, BlockedDecision) and d.reason == reason
 
 
+def test_unmatched_click_targets_delegate_via_no_match():
+    d_sec = pick("click the second video").decision
+    assert isinstance(d_sec, BlockedDecision) and d_sec.reason == "CONTROL_NOT_FOUND"
+    d_cancel = pick("press Cancel").decision
+    assert isinstance(d_cancel, BlockedDecision) and d_cancel.reason == "CONTROL_NOT_FOUND"
+
+
 # --- F. ambiguity: never guess ---
 
 @pytest.mark.parametrize("utterance, reason", [
     ("open it", "UNRESOLVED_REFERENCE"), ("switch to that", "UNRESOLVED_REFERENCE"),
     ("click that", "UNRESOLVED_REFERENCE"), ("click", "UNRESOLVED_REFERENCE"), ("scroll", "DIRECTION_REQUIRED"),
     ("open", "APP_REQUIRED"), ("do something", "UNRECOGNIZED_REQUEST"), ("make it better", "UNRECOGNIZED_REQUEST"),
-    ("switch to Finder and then Safari", "UNKNOWN_APP"),
 ])
 def test_ambiguous_requests_ask(utterance, reason):
     d = pick(utterance).decision
     assert isinstance(d, AskDecision) and d.reason == reason
+
+
+def test_unrecognized_app_switch_delegates():
+    d = pick("switch to Finder and then Safari").decision
+    assert isinstance(d, AskDecision)
 
 
 def test_done_is_explicit_and_stop_is_cancellation():

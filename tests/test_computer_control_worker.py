@@ -212,6 +212,73 @@ def test_observe_timeout_fails_the_worker():
     assert w.observe(pid=77).reason == "OBSERVE_TIMEOUT" and w.status.state is W.WorkerState.FAILED
 
 
+def test_worker_recycling_restores_ready_state_and_kills_dead_worker():
+    h1 = FakeHandle([_msg(W.Hello(pid=1001)), _msg(W.ProbeResultMsg(result=_probe(pid=1001)))], pid=1001)
+    h2 = FakeHandle([_msg(W.Hello(pid=1002)), _msg(W.ProbeResultMsg(result=_probe(pid=1002)))], pid=1002)
+
+    handles = [h1, h2]
+    def launcher():
+        return handles.pop(0)
+
+    w = W.ComputerControlWorker(launcher=launcher, observe_timeout_s=0.1)
+    w.start()
+    assert w.status.state is W.WorkerState.READY
+    assert w.status.pid == 1001
+
+    # Observe times out on h1 -> triggers _recycle_worker
+    res = w.observe(pid=77)
+    assert res.status == "ERROR"
+    assert res.reason == "OBSERVE_TIMEOUT"
+
+    # Old handle was terminated/killed and new handle is spawned and READY
+    assert h1.terminated or h1.killed
+    assert w.status.state is W.WorkerState.READY
+    assert w.status.pid == 1002
+
+
+def test_popen_handle_inherits_stderr():
+    from unittest.mock import MagicMock, patch
+    import sys, subprocess
+    with patch("subprocess.Popen") as mock_popen:
+        mock_proc = MagicMock()
+        mock_proc.pid = 1234
+        mock_popen.return_value = mock_proc
+        handle = W._PopenHandle()
+
+        mock_popen.assert_called_once()
+        _, kwargs = mock_popen.call_args
+        assert kwargs["stderr"] is not None
+        assert kwargs["stderr"] is not subprocess.DEVNULL
+
+
+def test_voice_session_loop_remains_ready_after_observe_timeout():
+    from unittest.mock import MagicMock
+    from services.computer_control_router import ComputerControlRuntime
+    from services.computer_control.observer import ObserveResult
+
+    mock_worker = MagicMock()
+    mock_probe = MagicMock()
+    mock_probe.probe.identity.responsible.bundle_lookup.status = "FOUND"
+    mock_probe.probe.production_identity_verified = True
+    mock_worker.probe.return_value = mock_probe
+
+    # First observe call times out
+    mock_worker.observe.return_value = ObserveResult(status="ERROR", reason="OBSERVE_TIMEOUT")
+
+    step_log = MagicMock()
+    runtime = ComputerControlRuntime(mock_worker, step_log)
+
+    # Command 1 times out during observe -> clean error status
+    res1 = runtime.run("type hello")
+    assert res1["status"] == "OBSERVE_FAILED"
+    assert "OBSERVE_TIMEOUT" in res1["reason"]
+
+    # Voice session loop remains active & ready for next command
+    shortcut_res = runtime.run("open new tab")
+    assert shortcut_res["status"] == "SESSION_ENDED"
+    assert shortcut_res["stop_reason"] == "SHORTCUT_EXECUTED"
+
+
 def test_serve_routes_observe_only_when_its_own_probe_is_ready():
     calls = []
 

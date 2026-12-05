@@ -162,6 +162,55 @@ function renderDashboardUI(data) {
   } else {
     timelineEl.innerHTML = '<p class="empty-state">No recent system activity recorded.</p>';
   }
+
+  // 6. Diagnostic Event Log
+  if (data.event_log) {
+    renderEventLogUI(data.event_log);
+  }
+}
+
+function renderEventLogUI(events) {
+  const logEl = document.getElementById('diagnosticEventLog');
+  const countEl = document.getElementById('eventLogCount');
+  if (!logEl) return;
+
+  if (countEl) countEl.innerText = `${events ? events.length : 0} Events`;
+
+  if (!events || events.length === 0) {
+    logEl.innerHTML = '<p class="empty-state">No diagnostic events recorded yet.</p>';
+    return;
+  }
+
+  let html = '';
+  // Reverse chronological display (newest first)
+  [...events].reverse().forEach(ev => {
+    const statusColor = ev.status === 'SUCCESS' || ev.status === 'OK' || ev.status === 'ALLOWED' ? '#4caf50'
+      : ev.status === 'FAILED' || ev.status === 'ERROR' || ev.status === 'DENIED' ? '#f44336'
+      : ev.status === 'BLOCKED' || ev.status === 'TIMEOUT' ? '#ff9800' : '#888';
+    html += `
+      <div style="padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; gap: 2px;">
+        <div style="display: flex; gap: 8px; align-items: center;">
+          <span style="color: #888;">${escapeHtml(ev.timestamp)}</span>
+          <span style="background: rgba(255,255,255,0.1); padding: 1px 6px; border-radius: 4px; color: #64b5f6; font-size: 0.78rem;">${escapeHtml(ev.request_id)}</span>
+          <strong style="color: #e0e0e0;">${escapeHtml(ev.event_type)}</strong>
+          <span style="color: ${statusColor}; font-weight: 600; font-size: 0.78rem; margin-left: auto;">[${escapeHtml(ev.status)}]</span>
+        </div>
+        <div style="color: #b0bec5; font-size: 0.8rem; margin-left: 4px;">${escapeHtml(ev.message)}</div>
+      </div>
+    `;
+  });
+  logEl.innerHTML = html;
+}
+
+async function fetchEventsLog() {
+  try {
+    const res = await fetch('/events');
+    if (!res.ok) return;
+    const data = await res.json();
+    renderEventLogUI(data.events || []);
+  } catch (e) {
+    console.error('Failed to fetch events log:', e);
+  }
 }
 
 function renderDashboardErrorState(msg) {
@@ -595,6 +644,18 @@ async function confirmCalendarProposal(confirmed) {
   activeProposalToken = null;
 }
 
+function showTranscriptPill(text) {
+  const overlay = document.getElementById('transcriptPillOverlay');
+  const textEl = document.getElementById('pillTranscriptText');
+  if (overlay) overlay.classList.remove('hidden');
+  if (textEl && text) textEl.innerText = text;
+}
+
+function hideTranscriptPill() {
+  const overlay = document.getElementById('transcriptPillOverlay');
+  if (overlay) overlay.classList.add('hidden');
+}
+
 // --- Security Voice Control (Conversational Feature) ---
 function toggleVoiceListening() {
   const micBtn = document.getElementById('micBtn');
@@ -610,15 +671,18 @@ function toggleVoiceListening() {
 
   if (window.voiceAdapter.isListening) {
     window.voiceAdapter.stopListening();
+    hideTranscriptPill();
     if (recorderReady) recorder.cancel();
     if (micBtn) micBtn.classList.remove('listening');
     if (statusText) statusText.innerText = 'Voice Ready';
   } else {
     if (micBtn) micBtn.classList.add('listening');
     if (statusText) statusText.innerText = 'Listening...';
+    showTranscriptPill('Listening...');
     if (recorderReady) recorder.start().catch(() => recorder.cancel());
     window.voiceAdapter.startListening(
       async (transcript) => {
+        if (transcript) showTranscriptPill(transcript);
         if (micBtn) micBtn.classList.remove('listening');
         if (statusText) statusText.innerText = 'Voice Captured';
         let audio = null;
@@ -626,8 +690,10 @@ function toggleVoiceListening() {
           try { audio = await recorder.stop(); } catch (e) { audio = null; }
         }
         sendVoiceCommand(transcript, audio);
+        setTimeout(hideTranscriptPill, 2000);
       },
       (err) => {
+        hideTranscriptPill();
         if (recorderReady) recorder.cancel();
         if (micBtn) micBtn.classList.remove('listening');
         if (statusText) statusText.innerText = `Voice Error: ${err}`;
@@ -639,6 +705,7 @@ function toggleVoiceListening() {
 // --- Dedicated Voice Automation (Computer Control Feature) ---
 let currentAutomationSessionId = null;
 let lastExecutedResultKey = null;
+let commandInFlight = false;
 
 async function toggleVoiceAutomation() {
   const btn = document.getElementById('automationBtn');
@@ -697,14 +764,29 @@ async function toggleVoiceAutomation() {
   // Active session set ONLY after backend START returns success
   currentAutomationSessionId = newSessionId;
   lastExecutedResultKey = null;
+  commandInFlight = false;
 
   window.voiceAdapter.continuous = true;
   window.voiceAdapter.interimResults = true;
+
+  showTranscriptPill('Listening...');
 
   window.voiceAdapter.startListening(
     async (transcript, isFinal, resultIndex) => {
       const activeSessionId = currentAutomationSessionId;
       if (!activeSessionId) return;
+
+      if (transcript && transcript.trim()) {
+        const text = transcript.trim();
+        showTranscriptPill(text);
+        try {
+          fetch('/voice/transcript', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ transcript: text, is_final: isFinal })
+          }).catch(() => {});
+        } catch (e) {}
+      }
 
       // Rule 8: Interim results must NEVER execute
       if (!isFinal) return;
@@ -718,8 +800,14 @@ async function toggleVoiceAutomation() {
     },
     (err) => {
       if (currentAutomationSessionId) {
-        stopVoiceAutomation();
-        if (statusText) statusText.innerText = `Voice Error: ${err}`;
+        // Only stop voice automation if it's a fatal error (like mic permission denied)
+        const isFatal = typeof err === 'string' && (err.includes('not-allowed') || err.includes('limit reached'));
+        if (isFatal) {
+          stopVoiceAutomation();
+          if (statusText) statusText.innerText = `Voice Error: ${err}`;
+        } else if (err !== 'aborted') {
+          if (statusText) statusText.innerText = `Voice Automation Active — Listening (${err})`;
+        }
       }
     }
   );
@@ -737,6 +825,9 @@ async function stopVoiceAutomation() {
   // STOP RACE SAFETY: Immediately invalidate local session state
   currentAutomationSessionId = null;
   lastExecutedResultKey = null;
+  commandInFlight = false;
+
+  hideTranscriptPill();
 
   if (window.voiceAdapter) {
     window.voiceAdapter.stopListening();
@@ -777,15 +868,28 @@ async function executeVoiceAutomationCommand(transcript, sessionId) {
 
   if (!currentAutomationSessionId || currentAutomationSessionId !== sessionId) return;
 
+  // Prevent overlapping command requests
+  if (commandInFlight) return;
+  commandInFlight = true;
+
+  if (window.voiceAdapter) {
+    window.voiceAdapter.state = 'PROCESSING';
+  }
+
   const statusText = document.getElementById('automationStatusText');
   if (statusText) statusText.innerText = `Executing: "${text}"...`;
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
 
   try {
     const res = await fetch('/voice/automation', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ transcript: text, session_id: sessionId }),
+      signal: controller.signal,
     });
+    clearTimeout(timeoutId);
 
     if (!currentAutomationSessionId || currentAutomationSessionId !== sessionId) return;
 
@@ -799,7 +903,11 @@ async function executeVoiceAutomationCommand(transcript, sessionId) {
     if (data.status === 'ASKING') {
       const speechText = data.reply || 'Clarification required.';
       if (speechText && window.voiceAdapter && window.voiceAdapter.isTTSSupported()) {
-        window.voiceAdapter.speak(speechText);
+        window.voiceAdapter.speak(speechText, () => {
+          if (currentAutomationSessionId === sessionId && statusText) {
+            statusText.innerText = 'Voice Automation Active — Listening';
+          }
+        });
       }
       if (statusText) statusText.innerText = `Clarification: ${speechText}`;
     } else if (data.status === 'SESSION_ENDED') {
@@ -814,15 +922,34 @@ async function executeVoiceAutomationCommand(transcript, sessionId) {
     } else if (data.status === 'ERROR') {
       const speechText = data.reply || 'Execution error.';
       if (speechText && window.voiceAdapter && window.voiceAdapter.isTTSSupported()) {
-        window.voiceAdapter.speak(speechText);
+        window.voiceAdapter.speak(speechText, () => {
+          if (currentAutomationSessionId === sessionId && statusText) {
+            statusText.innerText = 'Voice Automation Active — Listening';
+          }
+        });
       }
       if (statusText) statusText.innerText = `Error: ${speechText}`;
     } else {
       if (statusText) statusText.innerText = 'Voice Automation Active — Listening';
     }
   } catch (e) {
+    clearTimeout(timeoutId);
     if (currentAutomationSessionId && currentAutomationSessionId === sessionId && statusText) {
-      statusText.innerText = 'Voice Automation Error';
+      if (e.name === 'AbortError') {
+        statusText.innerText = 'Voice Automation Active — Listening (Command Timed Out)';
+      } else {
+        statusText.innerText = 'Voice Automation Active — Listening (Command Error)';
+      }
+    }
+  } finally {
+    commandInFlight = false;
+    if (currentAutomationSessionId && currentAutomationSessionId === sessionId) {
+      if (window.voiceAdapter && window.voiceAdapter.isListening) {
+        if (window.voiceAdapter.state !== 'SPEAKING') {
+          window.voiceAdapter.state = 'LISTENING';
+          window.voiceAdapter.ensureListening();
+        }
+      }
     }
   }
 }

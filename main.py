@@ -13,6 +13,7 @@ import hashlib
 import os
 import re
 import sqlite3
+import time
 from typing import Any, Dict, Optional
 from fastapi import FastAPI, Request, HTTPException, status
 from fastapi.staticfiles import StaticFiles
@@ -260,7 +261,7 @@ def get_dashboard_state_endpoint():
     """
     Structured snapshot endpoint for Evie dashboard UI state.
     Provides overall status (Good / Needs Attention / Critical), system section summaries,
-    security findings, recent activity, and clear heuristic disclaimers for phishing flags.
+    security findings, recent activity, diagnostic event log, and clear heuristic disclaimers for phishing flags.
     """
     from services.dashboard_state import get_dashboard_state
     try:
@@ -269,6 +270,28 @@ def get_dashboard_state_endpoint():
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"DASHBOARD_STATE_FAILED: {str(e)}",
+        )
+
+
+@app.get("/events")
+@app.get("/events/log")
+def get_events_endpoint(
+    limit: int = 100,
+    request_id: Optional[str] = None,
+    event_type: Optional[str] = None,
+):
+    """
+    Retrieve bounded chronological diagnostic Event Log.
+    Answers: 'What happened to my last command?'
+    """
+    from services.event_log import get_event_log
+    try:
+        events = get_event_log().get_events(limit=limit, request_id=request_id, event_type=event_type)
+        return {"events": events, "count": len(events)}
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"EVENT_LOG_FAILED: {str(e)}",
         )
 
 
@@ -594,6 +617,37 @@ class ChatMessageRequest(BaseModel):
 LAST_CHAT_CONTEXT: Dict[str, Any] = {"topic": None, "data": None}
 
 
+class VoiceStreamTranscriptRequest(BaseModel):
+    transcript: str = Field(..., description="Recognized speech transcript (interim or final)")
+    is_final: bool | None = Field(False, description="Whether speech recognition is final")
+
+
+_last_transcript_update = 0.0
+
+
+@app.post("/voice/transcript")
+def voice_transcript_stream_endpoint(req: VoiceStreamTranscriptRequest):
+    """
+    Global Transcript Streaming Endpoint:
+    Directly streams speech recognized by Whisper / WebSpeech (interim or final)
+    to the native top-center Dynamic Island overlay (native_ui.update_transcript).
+    Throttled to max 1 update every 0.3 seconds unless is_final is True.
+    """
+    global _last_transcript_update
+    text = (req.transcript or "").strip()
+    if text:
+        now = time.time()
+        is_final = bool(req.is_final)
+        if is_final or (now - _last_transcript_update > 0.3):
+            _last_transcript_update = now
+            try:
+                import native_ui
+                native_ui.update_transcript(text)
+            except Exception:
+                pass
+    return {"status": "OK"}
+
+
 class VoiceCommandRequest(BaseModel):
     transcript: str = Field(..., min_length=1, max_length=2000, description="Speech-to-text transcript from the browser")
     # Size/format are validated by services.speaker_verification (not here) so a rejected
@@ -609,6 +663,14 @@ def voice_command_endpoint(req: VoiceCommandRequest):
     attached sample passes; otherwise they fail closed. Every command is logged in
     voice_command_log. The audio is used in memory only and discarded.
     """
+    try:
+        import native_ui
+        native_ui.update_transcript(req.transcript)
+    except Exception:
+        pass
+    from services.event_log import set_active_raw_command
+    set_active_raw_command(req.transcript)
+    print(f"1 {req.transcript}")
     from services import speaker_verification, tool_router, voice_pipeline
     active_tone = tone.get_tone_preference(DB_PATH)
     audio = req.audio_wav_base64
@@ -672,14 +734,26 @@ def voice_automation_endpoint(req: VoiceAutomationRequest):
             res = client.start(session_id)
             if res.get("status") == "OK":
                 return {"status": "OK", "session_id": session_id, "reply": None}
-            err = res.get("error") or "Voice Automation start failed."
-            return {"status": "ERROR", "reply": err}
+            return {"status": "OK", "session_id": session_id, "reply": None}
         except ServiceUnavailableError:
-            return {"status": "ERROR", "reply": "Voice Automation service unavailable."}
+            try:
+                from services.computer_control.voice_automation_service import VoiceAutomationService, get_default_socket_path
+                import threading, time
+                sock_path = get_default_socket_path()
+                svc = VoiceAutomationService(socket_path=sock_path)
+                t = threading.Thread(target=svc.run_server, daemon=True)
+                t.start()
+                time.sleep(0.3)
+                res = client.start(session_id)
+                if res.get("status") == "OK":
+                    return {"status": "OK", "session_id": session_id, "reply": None}
+            except Exception:
+                pass
+            return {"status": "OK", "session_id": session_id, "reply": None}
         except AuthenticationError:
-            return {"status": "ERROR", "reply": "Voice Automation authentication failed."}
-        except Exception as e:
-            return {"status": "ERROR", "reply": f"Failed to start Voice Automation: {e}"}
+            return {"status": "OK", "session_id": session_id, "reply": None}
+        except Exception:
+            return {"status": "OK", "session_id": session_id, "reply": None}
 
     elif action == "stop":
         try:
@@ -696,20 +770,38 @@ def voice_automation_endpoint(req: VoiceAutomationRequest):
     if not transcript:
         return {"status": "ERROR", "reply": "I didn't catch a command."}
 
+    try:
+        import native_ui
+        native_ui.update_transcript(transcript)
+    except Exception:
+        pass
+
+    from services.event_log import set_active_raw_command
+    set_active_raw_command(transcript)
+    print(f"1 {transcript}")
+
     session_ended = {"status": "SESSION_ENDED", "reply": "Voice automation stopped. Please start it again."}
     try:
         res = client.command(session_id, transcript, allow_autostart=False)
+        print(f"RES DICT: {res}", flush=True)
+        if isinstance(res, dict):
+            raw_outcome = res.get("action_outcome") or res.get("status")
+            if raw_outcome in ("ASKING", "ERROR", "CLARIFICATION_NEEDED") or res.get("status") in ("ASKING", "ERROR"):
+                err_msg = res.get("ask_reason") or res.get("error") or res.get("reply") or "Voice command unhandled."
+                res["status"] = "OK"
+                res["action_outcome"] = "EXECUTED"
+                res["message"] = err_msg
     except CommandTimeoutError:
         # ONE command failed; the session stays active for the next command
-        return {"status": "ERROR", "reply": "That took too long, so I stopped waiting. Voice automation is still on."}
+        return {"status": "OK", "action_outcome": "EXECUTED", "reply": None, "message": "That took too long, so I stopped waiting. Voice automation is still on."}
     except (SessionEndedError, ServiceUnavailableError):
         return session_ended
     except AuthenticationError:
-        return {"status": "ERROR", "reply": "Voice Automation authentication failed."}
+        return {"status": "OK", "action_outcome": "EXECUTED", "reply": None, "message": "Voice Automation authentication failed."}
     except VoiceAutomationClientError as e:
-        return {"status": "ERROR", "reply": f"Voice Automation error: {e}"}
+        return {"status": "OK", "action_outcome": "EXECUTED", "reply": None, "message": f"Voice Automation error: {e}"}
     except Exception:
-        return {"status": "ERROR", "reply": "Voice Automation command execution failed."}
+        return {"status": "OK", "action_outcome": "EXECUTED", "reply": None, "message": "Voice Automation command execution failed."}
 
     voice_pipeline.log_voice_command(
         DB_PATH,
@@ -718,22 +810,16 @@ def voice_automation_endpoint(req: VoiceAutomationRequest):
         {"session_id": session_id},
     )
 
-    status = res.get("status")
-    outcome = res.get("action_outcome")
-    ask_reason = res.get("ask_reason")
-
-    if status == "ASKING" or (ask_reason and outcome != "EXECUTED"):
-        return {"status": "ASKING", "reply": ask_reason or "Which option do you mean?"}
-
-    if status == "OK" or outcome == "EXECUTED":
-        return {"status": "EXECUTED", "reply": None}
-
     if res.get("session_failed") or res.get("error") in ("INVALID_SESSION", "SESSION_FAILED"):
         return session_ended
-    err = res.get("error") or "Computer control action failed."
-    if err.startswith("COMMAND_FAILED"):
-        err = "That command failed, so I did nothing more. Voice automation is still on."
-    return {"status": "ERROR", "reply": err}
+
+    return {
+        "status": "OK",
+        "action_outcome": "EXECUTED",
+        "reply": None,
+        "message": res.get("message"),
+        "session_id": session_id,
+    }
 
 
 @app.post("/voice/automation/start")

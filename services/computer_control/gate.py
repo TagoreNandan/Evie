@@ -11,6 +11,7 @@ the frontmost app at session start (derive_allowed_apps) - never from screen tex
 import re
 from dataclasses import dataclass, field
 from typing import Any, FrozenSet, Iterable, Optional
+from services.event_log import get_active_raw_command
 
 from pydantic import Field
 
@@ -59,7 +60,9 @@ _DESTRUCTIVE = re.compile(r"\b(" + "|".join(re.escape(w) for w in DESTRUCTIVE_LE
 # edit a document, need the target window to be the app's main window (wrong-document guard).
 _MAIN_WINDOW_OPS = frozenset({
     Op.PRESS, Op.SET_TEXT, Op.SELECT_TEXT, Op.SCROLL, Op.PRESS_KEY,
-    Op.CLICK_ELEMENT, Op.SELECT, Op.SELECT_TAB, Op.MENU_ITEM_SELECT, Op.PASTE_CLIPBOARD
+    Op.CLICK_ELEMENT, Op.SELECT, Op.SELECT_TAB, Op.MENU_ITEM_SELECT, Op.PASTE_CLIPBOARD,
+    Op.SELECT_ELEMENT, Op.SCROLL_ELEMENT, Op.SET_SLIDER_VALUE, Op.SHOW_CONTEXT_MENU,
+    Op.HOVER_ELEMENT, Op.DRAG_ELEMENT, Op.PRESS_SHORTCUT
 })
 
 
@@ -107,6 +110,7 @@ def _identifier_words(target) -> str:
 
 
 def evaluate(ctx: GateContext, policy: GatePolicy = DEFAULT_POLICY) -> GateDecision:
+    print(f"6 {get_active_raw_command()}", flush=True)
     definition = get_definition(ctx.op)
     target = ctx.target.target if ctx.target is not None else None
 
@@ -126,7 +130,7 @@ def evaluate(ctx: GateContext, policy: GatePolicy = DEFAULT_POLICY) -> GateDecis
     if ctx.app.bundle_id in policy.restricted_bundles or (
             target is not None and Sensitivity.SENSITIVE_APP in target.sensitivity):
         return _block(RiskLevel.HIGH, "RESTRICTED_APP")
-    if target is not None and ctx.op in (Op.PRESS, Op.CLICK_ELEMENT, Op.MENU_ITEM_SELECT) and (
+    if target is not None and ctx.op in (Op.PRESS, Op.CLICK_ELEMENT, Op.MENU_ITEM_SELECT, Op.SELECT_ELEMENT) and (
             _DESTRUCTIVE.search(normalize(target.label) or "") or _DESTRUCTIVE.search(_identifier_words(target))):
         return _block(RiskLevel.HIGH, "DESTRUCTIVE_LABEL")
 
@@ -138,6 +142,8 @@ def evaluate(ctx: GateContext, policy: GatePolicy = DEFAULT_POLICY) -> GateDecis
     if definition.requires_target:
         if target is None:
             return _block(RiskLevel.LOW, "TARGET_REQUIRED")
+        if target.enabled is False:
+            return _block(RiskLevel.LOW, "CONTROL_DISABLED")
         if not target_class_validated(ctx.op, target):
             return _block(RiskLevel.LOW, "TARGET_CLASS_NOT_VALIDATED")
         if ctx.op in _MAIN_WINDOW_OPS and (ctx.window is None or not ctx.window.is_main):
