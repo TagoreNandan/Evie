@@ -174,3 +174,75 @@ def test_scorer_bar(scorer):
                                   "verify_native_and_splitter.py"])
 def test_broken_october_scripts_are_deleted(name):
     assert not (ROOT / name).exists()
+
+
+# --- 48. the scorer aligns attempts by content and order, never by position ---
+
+# The set 3 run (2026-12-06, audit rows 1270-1308): the 28 engine attempts exactly as service.out printed them
+# (code, audio_ms, decode_ms). The transcripts were deleted with the debug log, so these TEXTS are a reconstruction
+# consistent with each attempt's audit outcome (CONTROL_NOT_FOUND, UNKNOWN_APP, KEY_NOT_VALIDATED, two dialog clicks
+# after the list); the structure - a first-attempt timeout, retries, extras - is the run's.
+SET3_ATTEMPTS = [("STT_TIMEOUT", 2090, 2003), ("OK", 1730, 1033), ("OK", 1550, 1145), ("OK", 1850, 955),
+                 ("OK", 1670, 902), ("OK", 1890, 1123), ("OK", 1670, 889), ("OK", 1460, 897), ("OK", 1850, 1079),
+                 ("OK", 1460, 920), ("OK", 1460, 928), ("OK", 1550, 903), ("OK", 1580, 928), ("OK", 1800, 891),
+                 ("OK", 1520, 873), ("OK", 1820, 914), ("OK", 1490, 1092), ("OK", 1850, 908), ("OK", 1520, 984),
+                 ("OK", 1790, 898), ("OK", 2040, 900), ("OK", 1730, 960), ("OK", 1880, 1076), ("OK", 1550, 933),
+                 ("OK", 1610, 910), ("OK", 1880, 911), ("OK", 1520, 862), ("OK", 2180, 1085)]
+SET3_HEARD = ["Go to calculator.", "Click for.", "Click for.", "Click for.", "Click four.", "Click at.",
+              "Click fight.", "Click multiply.", "Quick six.", "Click minus.", "Click nine.", "Click divide.",
+              "Click zero.", "Click decimal.", "Close calculator.", "Switch to text it.", "Switch to TextEdit.",
+              "Press return.", "Press left arrow.", "Press right arrow.", "Press down arrow.", "Press down arrow.",
+              "Go to finder.", "Go to TextEdit.", "Close TextEdit.", "Click don't save.", "Click don't save."]
+# phrase index (1-based) each attempt belongs to; 0 = an extra after the list
+SET3_OWNERS = [1, 1, 2, 2, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 13, 14, 15, 16, 17, 17, 18, 19, 20, 0, 0]
+
+
+def _set3(scorer):
+    phrases3 = json.loads((SPIKE / "phrases3.json").read_text())["command"]
+    attempts = [{"code": c, "audio_ms": a, "decode_ms": d} for c, a, d in SET3_ATTEMPTS]
+    return phrases3, attempts
+
+
+def test_set3_attempts_align_by_content_and_order(scorer):
+    phrases3, attempts = _set3(scorer)
+    texts = iter(SET3_HEARD)
+    owners = scorer.align(phrases3, [next(texts) if a["code"] == "OK" else None for a in attempts])
+    assert [j + 1 if j < len(phrases3) else 0 for j in owners] == SET3_OWNERS
+
+
+def test_set3_first_attempt_score_counts_retries_and_timeouts_as_misses(scorer):
+    phrases3, attempts = _set3(scorer)
+    result = scorer.score(phrases3, attempts, SET3_HEARD)
+    misses = [r["n"] for r in result["rows"] if not r["correct"]]
+    assert misses == [1, 2, 3, 4, 6, 13]                       # 1: timeout; 2-4, 6, 13: first transcript wrong
+    assert result["rows"][0]["code"] == "STT_TIMEOUT" and result["rows"][0]["attempts"] == 2
+    assert result["rows"][1]["attempts"] == 4 and result["rows"][16]["correct"]       # down arrow heard right
+    assert (result["correct"], result["retries"], len(result["extras"])) == (14, 6, 2)
+    assert not result["passes"]
+
+
+def test_positional_pairing_would_have_scored_this_run_wrongly(scorer):
+    phrases3, attempts = _set3(scorer)
+    texts = iter(SET3_HEARD)
+    positional = [next(texts) if a["code"] == "OK" else None for a in attempts][:20]
+    wrong = sum(t is None or compact(t) != compact(p) for t, p in zip(positional, phrases3))
+    assert wrong >= 15                                         # the misaligned report; the aligned score is 14/20
+
+
+def test_a_clean_run_aligns_one_to_one(scorer):
+    phrases = ["click four", "click add", "press return"]
+    assert scorer.align(phrases, ["Click four.", "Click add.", "Press return."]) == [0, 1, 2]
+
+
+def test_a_refusal_is_the_miss_of_the_phrase_it_interrupts(scorer):
+    phrases = ["click four", "click add", "press return"]
+    attempts = [{"code": "OK", "audio_ms": 1, "decode_ms": 900}, {"code": "STT_NO_SPEECH", "audio_ms": 1,
+                "decode_ms": 900}, {"code": "OK", "audio_ms": 1, "decode_ms": 900}]
+    result = scorer.score(phrases, attempts, ["Click four.", "Press return."])
+    assert [r["code"] for r in result["rows"]] == ["OK", "STT_NO_SPEECH", "OK"] and result["correct"] == 2
+
+
+def test_a_phrase_never_attempted_is_reported(scorer):
+    result = scorer.score(["click four", "click add", "press return"],
+                          [{"code": "OK", "audio_ms": 1, "decode_ms": 900}] * 2, ["Click four.", "Press return."])
+    assert [r["code"] for r in result["rows"]] == ["OK", "NO_ATTEMPT", "OK"]

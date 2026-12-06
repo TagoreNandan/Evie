@@ -720,3 +720,27 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
 - **No further prompt tuning before held-out set 3.** Set 3 has never been run with any prompt, so it stays held out.
 - **Verified:** the frozen v1 path reproduces ruling #22 exactly (26/26 identical transcripts; commands 18/20,
   median 808 ms). Suite 2337 passed; `-m model` passed.
+
+### 48. The scored-run scorer aligns attempts by content and order, never by position
+
+- **Defect:** `score_run.py` (#45) paired the k-th engine attempt with the k-th phrase. The set 3 run (audit rows
+  1270-1308; `voice_command_log` +0, so VALID) had 28 engine attempts for 20 phrases: a first-attempt
+  `STT_TIMEOUT` on "go to Calculator", retries after misses, and two dialog clicks after the list. Every row
+  shifted, so its printed 0/20 is invalid.
+- **Fix:** attempts are aligned to phrases by a monotonic dynamic programme over word similarity (digits read as
+  words for alignment only), where a phrase left unattempted costs more than any mis-assignment and attempts after
+  the last phrase are extras. Retries and refusals (timeouts) count against the phrase they belong to; each phrase
+  is scored on its FIRST attempt, with the unchanged strict measure (case, spaces, punctuation ignored; digits are
+  not words). The report lists attempts, retries and extras per phrase. Protocol unchanged; score before deleting
+  the debug log.
+- **Re-score of set 3: PENDING.** The transcripts are not on this Mac (the debug log was deleted in step 8), and the
+  old scorer printed only attempts 2-20's transcripts; attempts 21-28 survive only as codes and audit outcomes. Known
+  from codes: run valid; 28 attempts (1 timeout + 27 transcripts); median decode **920 ms** (passes < 1 s);
+  phrase 1's first attempt was the timeout, so it is a miss whatever followed. The first-attempt score needs the
+  owner's pasted scorer output; attempts 21-28 (phrases 16-20 and the 2 extras) can then only be bounded from
+  their outcomes (keys pressed, `KEY_NOT_VALIDATED` twice for "press down arrow", `ALREADY_FRONTMOST`,
+  `APP_STILL_RUNNING`).
+- **Tests:** `tests/test_scored_run_fixes.py` section 48 reproduces the run's 28 real attempt lines (codes and
+  timings copied from `service.out`) with transcripts reconstructed to match each audit outcome (the real ones are
+  lost), checks the alignment attempt by attempt, that retries and the timeout count as misses, extras are
+  separated, and that position-based pairing would have mis-scored it.
