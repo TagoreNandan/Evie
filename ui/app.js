@@ -707,6 +707,7 @@ let currentAutomationSessionId = null;
 let lastExecutedResultKey = null;
 let commandInFlight = false;
 let automationMerger = null;   // DECISIONS.md #27: joins a bare final "click" with the next final transcript
+let automationStart = null;    // the service's START reply (speech_input, ptt_mode, stt_status)
 
 async function toggleVoiceAutomation() {
   const btn = document.getElementById('automationBtn');
@@ -735,6 +736,7 @@ async function toggleVoiceAutomation() {
       body: JSON.stringify({ action: 'start', session_id: newSessionId }),
     });
     const data = await res.json();
+    automationStart = data;
 
     if (data.status !== 'OK') {
       const errMsg = data.reply || 'Voice Automation service failed to start.';
@@ -769,6 +771,23 @@ async function toggleVoiceAutomation() {
   if (automationMerger) automationMerger.cancel();
   automationMerger = window.EvieCommandMerge.createCommandMerger(
     (text) => executeVoiceAutomationCommand(text, newSessionId));
+
+  // DECISIONS.md #29-#30: a whisper session listens in the signed service through push-to-talk; the browser's
+  // speech recognition (which sends audio to Google) is not started at all.
+  if (automationStart && automationStart.speech_input === 'whisper') {
+    const ready = automationStart.stt_status === 'READY';
+    const how = automationStart.ptt_mode === 'toggle' ? 'press Control+Option+E to start and again to stop'
+                                                      : 'hold Control+Option+E while you speak';
+    if (btn) {
+      btn.innerText = '🛑 Stop Voice Automation';
+      btn.classList.add('listening');
+    }
+    if (statusText) {
+      statusText.innerText = ready ? `Push-to-talk on this Mac: ${how}.`
+                                   : `Push-to-talk unavailable (${automationStart.stt_status}).`;
+    }
+    return;
+  }
 
   window.voiceAdapter.continuous = true;
   window.voiceAdapter.interimResults = true;

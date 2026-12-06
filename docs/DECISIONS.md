@@ -491,3 +491,60 @@ which code and tests it changed. Tests are changed only by a ruling here, never 
   passes exactly one inherited variable, `EVIE_DEBUG_TRANSCRIPTS`, and only when its value is exactly `1`
   (`packaging/macos/EvieLauncher.swift`; test in `tests/test_debug_transcripts.py`). Start the service with
   `open --env EVIE_DEBUG_TRANSCRIPTS=1 ...`.
+
+## 2026-12-06: Whisper + push-to-talk wired into Evie (owner decisions)
+
+Click root-cause check (ruling #28 flag, rows 1158-1183): of 10 intended clicks, misses were HEARING for "2"
+(Chrome heard "to" once and finalized a bare "Click" five times, never delivering "two"), NAMING for "divided by"
+(heard correctly; compared `dividedby`, the control is `divide`), and one honest NOT_VERIFIABLE "equals"
+(`NO_OBSERVABLE_CHANGE`). Three commands spoken during a running command were dropped by the page's in-flight
+guard before reaching Evie. Every BLOCKED row carried a reason code (ruling #26).
+
+Common to #29-#33: `services/stt/` inside the signed service; the frozen ruling #21 config (pinned by test to
+`spikes/stt/frozen.json`); model at `~/.evie/models/whisper/ggml-small.bin`, loaded by path after a SHA-256 check;
+`~/.evie/voice_settings.json` selects `"speech_input": "browser" | "whisper"` (default browser, kept until the
+whisper path is live-validated) and `"ptt_mode": "hold" | "toggle"` (default hold). A whisper session does not
+start the browser's speech recognition. Every spoken command takes the browser's exact COMMAND path (identity,
+router, gate, audit) under one lock. Status lines carry codes and numbers only. Tests: `tests/test_stt.py`
+(58 fast; `-m model` runs the real model on the held-out clips: 26/26 reproduce ruling #22, with the
+"Quit, note, quit." loop now refused by the timeout).
+
+### 29. Push-to-talk: hold by default, toggle as a setting; both end at 8 s
+
+- **Owner ruling:** hold Control+Option+E to speak (release ends the utterance, ruling #20 (1)); `ptt_mode:
+  "toggle"` instead starts on one press and ends on the next. **Either way the utterance ends by itself at 8 s.**
+- The signed launcher registers the key with Carbon `RegisterEventHotKey` (no permission, ruling #19) in
+  `voice_automation_service` mode only, and writes `PTT_DOWN` / `PTT_UP` lines to the service's stdin, a pipe only
+  it holds. No event tap; no other key is seen.
+- A press while a command is running plays a "busy" sound and is **dropped, never queued** (the task 5 late-
+  execution risk; 3 of 16 browser commands were silently dropped in the click check). Sounds: start, end, done,
+  refused, busy (system sounds); Evie's questions and errors are spoken with local `say`.
+
+### 30. The microphone is open for the whole voice session
+
+- **Owner ruling:** the 16 kHz mono stream opens at session START and closes at STOP or client disconnect (macOS
+  shows the microphone indicator for the session). A 300 ms pre-roll keeps the first syllable. Audio stays in
+  memory only while capturing and is never written to disk.
+- `Evie.app` now declares `NSMicrophoneUsageDescription`; the Microphone grant belongs to Evie.app (PRD split).
+
+### 31. Decode timeout 2 s
+
+- **Owner ruling:** a decode past 2 s is aborted through whisper.cpp's abort callback and returns `STT_TIMEOUT`
+  (no command), even if text came back.
+- **Measured:** the abort is checked only between whisper.cpp compute stages. With a forced 50 ms deadline the
+  call still returned after 661 ms, so the real bound is 2 s plus up to one stage (~0.6 s on this M1).
+
+### 32. Model: whisper small (multilingual, Metal); memory measured live
+
+- **Owner ruling:** small on Metal, the frozen ruling #21 config. No base fallback is configured.
+- **Measured so far (not live):** model load 879 ms; peak RSS 503 MB in a plain Python process with the model
+  loaded, running the 26 held-out clips. RSS undercounts Metal buffers. **Live memory of the running service is
+  pending** (the service prints `peak_rss_mb` per utterance; `footprint` gives the full figure).
+
+### 33. Dictation over push-to-talk is refused until read-back exists
+
+- Implements ruling #20 (3) for the new path: a whisper transcript that is `type|write|enter <text>` is not sent;
+  Evie says that typing by voice needs a read-back confirmation and logs `STT_REFUSED
+  DICTATION_CONFIRMATION_NOT_BUILT`. Held-out dictation was 2/6 exact (ruling #22).
+- **Status of #29-#33:** IMPLEMENTED and TESTED. Not LIVE-VALIDATED: needs the owner's run (microphone prompt,
+  hotkey, 20 commands with Wi-Fi off, live memory).

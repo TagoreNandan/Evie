@@ -28,8 +28,9 @@ voice = [
 # Live suite (explicit, real GitHub/Gmail/OAuth credentials): python -m pytest tests -m live -q
 markers = [
     "live: explicit live-API test (real GitHub/Gmail/OAuth credentials and network); excluded by default",
+    "model: loads the real whisper model on local held-out clips (python -m pytest -m model); excluded by default",
 ]
-addopts = "-m 'not live'"
+addopts = "-m 'not live and not model'"
 
 [build-system]
 requires = ["setuptools>=61.0"]

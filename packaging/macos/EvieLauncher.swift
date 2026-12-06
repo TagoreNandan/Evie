@@ -26,6 +26,7 @@
 // its child (the worker) activated another app (docs/07 Section 36); an NSApplication agent was not.
 
 import AppKit
+import Carbon
 import Foundation
 
 let expectedBundleID = "com.evie-assistant.evie"
@@ -85,6 +86,40 @@ if ProcessInfo.processInfo.environment["EVIE_DEBUG_TRANSCRIPTS"] == "1" {
     child.environment?["EVIE_DEBUG_TRANSCRIPTS"] = "1"
 }
 
+// DECISIONS.md #29: push-to-talk. In voice_automation_service mode the launcher registers Control+Option+E with
+// Carbon RegisterEventHotKey (no permission needed, ruling #19) and writes PTT_DOWN / PTT_UP lines to the child's
+// stdin, a pipe only this process holds. Nothing else is sent; key codes and other keys are never seen.
+var pttWriter: FileHandle? = nil
+var pttHotKey: EventHotKeyRef? = nil
+if mode == "voice_automation_service" {
+    let pipe = Pipe()
+    child.standardInput = pipe
+    pttWriter = pipe.fileHandleForWriting
+}
+
+func sendPTT(_ line: String) {
+    guard let writer = pttWriter, let data = (line + "\n").data(using: .utf8) else { return }
+    try? writer.write(contentsOf: data)                   // throws (never SIGPIPE) once the child has exited
+}
+
+let pttHandler: EventHandlerUPP = { _, event, _ in
+    guard let event else { return OSStatus(eventNotHandledErr) }
+    let kind = GetEventKind(event)
+    if kind == UInt32(kEventHotKeyPressed) { sendPTT("PTT_DOWN") }
+    else if kind == UInt32(kEventHotKeyReleased) { sendPTT("PTT_UP") }
+    return noErr
+}
+
+func registerPushToTalk() {
+    var types = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
+                 EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
+    InstallEventHandler(GetApplicationEventTarget(), pttHandler, 2, &types, nil, nil)
+    let id = EventHotKeyID(signature: OSType(0x4556_4945), id: 1)                 // 'EVIE'
+    let status = RegisterEventHotKey(UInt32(kVK_ANSI_E), UInt32(controlKey | optionKey), id,
+                                     GetApplicationEventTarget(), 0, &pttHotKey)
+    FileHandle.standardError.write("EVIE_PTT_HOTKEY status=\(status) combo=Control+Option+E\n".data(using: .utf8)!)
+}
+
 // Propagate termination to the child, then exit with its status.
 var signalSources: [DispatchSourceSignal] = []
 for sig in [SIGTERM, SIGINT, SIGHUP] {
@@ -97,5 +132,7 @@ for sig in [SIGTERM, SIGINT, SIGHUP] {
 
 child.terminationHandler = { p in exit(p.terminationStatus) }
 NSApplication.shared.setActivationPolicy(.accessory)          // registered before the child starts (as validated)
+signal(SIGPIPE, SIG_IGN)
 do { try child.run() } catch { fail("could not start evie-python: \(error)") }
+if pttWriter != nil { registerPushToTalk() }
 NSApplication.shared.run()

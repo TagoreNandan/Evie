@@ -47,6 +47,7 @@ cat > "$STAGE/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>EviePythonHome</key><string>${PY_HOME}</string>
+  <key>NSMicrophoneUsageDescription</key><string>Evie listens only while you hold or toggle its push-to-talk key, and transcribes on this Mac.</string>
 </dict>
 </plist>
 PLIST

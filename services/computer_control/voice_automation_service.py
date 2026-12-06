@@ -20,6 +20,8 @@ import os
 import secrets
 import socket
 import sys
+import threading
+import uuid
 from typing import Any, Dict, Optional, Tuple
 
 import keyring_utils
@@ -28,6 +30,7 @@ from services.computer_control_log import SqliteStepLog
 from services.computer_control_router import ComputerControlRuntime, set_runtime
 from services.computer_control.worker import ComputerControlWorker
 from services.event_log import emit_event, get_event_log, reason_code
+from services.stt import settings as voice_settings
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +63,47 @@ class VoiceAutomationService:
         self.worker: Optional[ComputerControlWorker] = None
         self.runtime: Optional[ComputerControlRuntime] = None
         self.active_session_id: Optional[str] = None
+        # One command at a time from either input (browser IPC or push-to-talk); a press while it is held is BUSY.
+        self._command_lock = threading.Lock()
+        self.voice = None                                   # services.stt.voice_input.VoiceInput, whisper sessions only
+        self.voice_factory = _make_voice_input
+
+    # --- push-to-talk voice input (DECISIONS.md #29-#33) ---
+
+    def _open_voice(self) -> Dict[str, Any]:
+        self._close_voice()
+        settings = voice_settings.load()
+        info: Dict[str, Any] = {"speech_input": settings.speech_input, "ptt_mode": settings.ptt_mode,
+                                "settings_code": settings.code, "stt_status": None}
+        if settings.speech_input == "whisper":
+            voice = self.voice_factory(self, settings)
+            code = voice.open()
+            info["stt_status"] = code or "READY"
+            self.voice = None if code else voice
+        return info
+
+    def _close_voice(self) -> None:
+        voice, self.voice = self.voice, None
+        if voice is not None:
+            voice.close()
+
+    def run_voice_command(self, text: str) -> Dict[str, Any]:
+        """A push-to-talk transcript takes exactly the browser's COMMAND path (identity, router, gate, audit)."""
+        if self.active_session_id is None:
+            return {"status": "ERROR", "error": "INVALID_SESSION"}
+        raw = json.dumps({"op": "COMMAND", "session_id": self.active_session_id, "transcript": text,
+                          "request_id": f"ptt-{uuid.uuid4().hex[:12]}"}).encode("utf-8")
+        with self._command_lock:
+            return self.handle_message(raw, True)[0]
+
+    def on_key_event(self, line: str) -> None:
+        voice = self.voice
+        if voice is None:
+            return
+        if line == "PTT_DOWN":
+            voice.key_down()
+        elif line == "PTT_UP":
+            voice.key_up()
 
     def start_runtime(self) -> None:
         if self.worker is None:
@@ -146,6 +190,7 @@ class VoiceAutomationService:
                 pass
             emit_event("SESSION_RESET", f"Voice automation session started: {session_id}", request_id=request_id, session_id=session_id)
             emit_event("VOICE_STATE_CHANGED", "Voice automation state changed: INACTIVE -> ACTIVE", request_id=request_id, session_id=session_id)
+            voice_info = self._open_voice()
             ok, reasons = self.runtime.identity() if self.runtime else (False, ["NO_RUNTIME"])
             diag = {}
             try:
@@ -174,6 +219,7 @@ class VoiceAutomationService:
                 "session_id": session_id,
                 "action_outcome": "SESSION_STARTED",
                 "diagnostics": diag,
+                **voice_info,
             }, True
 
         elif op == "COMMAND":
@@ -267,6 +313,7 @@ class VoiceAutomationService:
             }, True
 
         elif op == "STOP":
+            self._close_voice()
             self.active_session_id = None
             self.stop_runtime()
             emit_event("SESSION_RESET", f"Voice automation session stopped: {session_id}", request_id=request_id, session_id=session_id)
@@ -278,6 +325,7 @@ class VoiceAutomationService:
 
     def on_disconnect(self) -> None:
         """Clean up active session state when client disconnects."""
+        self._close_voice()
         self.active_session_id = None
         self.stop_runtime()
 
@@ -317,7 +365,8 @@ class VoiceAutomationService:
                             buffer += chunk
                             if b"\n" in buffer:
                                 line, buffer = buffer.split(b"\n", 1)
-                                resp, authenticated = self.handle_message(line, authenticated)
+                                with self._command_lock:
+                                    resp, authenticated = self.handle_message(line, authenticated)
                                 conn.sendall(json.dumps(resp).encode("utf-8") + b"\n")
                                 if resp.get("status") == "UNAUTHENTICATED":
                                     break
@@ -339,8 +388,25 @@ class VoiceAutomationService:
             self.stop_runtime()
 
 
+def _make_voice_input(service: "VoiceAutomationService", settings):
+    from services.stt.capture import SessionMic
+    from services.stt.engine import WhisperEngine
+    from services.stt.ptt import PushToTalk
+    from services.stt.voice_input import VoiceInput
+    return VoiceInput(WhisperEngine(), SessionMic(), PushToTalk(settings.ptt_mode), service.run_voice_command,
+                      is_busy=service._command_lock.locked)
+
+
+def read_key_events(service: "VoiceAutomationService", stream=None) -> None:
+    """The signed launcher writes PTT_DOWN / PTT_UP lines to this process's stdin (a pipe only it holds)."""
+    for raw in (stream or sys.stdin):
+        service.on_key_event(raw.strip())
+
+
 def main():
     service = VoiceAutomationService()
+    if not sys.stdin.isatty():
+        threading.Thread(target=read_key_events, args=(service,), daemon=True).start()
     service.run_server()
 
 

@@ -1,0 +1,125 @@
+"""
+Push-to-talk voice input for one voice session: keys -> session microphone -> whisper -> guards -> the SAME
+command path the browser used (identity check, router, gate, audit). Prints codes and numbers only.
+
+Dictation ("type ...") is refused here until its read-back confirmation exists (DECISIONS.md #20 (3), #33):
+a mis-heard dictation would be typed verbatim.
+"""
+import resource
+import threading
+import time
+from typing import Any, Callable, Dict, Optional
+
+from services import debug_transcripts
+from services.computer_control.fast_path import _TEXT
+from services.stt.capture import SessionMic
+from services.stt.engine import WhisperEngine
+from services.stt.feedback import Feedback
+from services.stt.ptt import Action, PushToTalk
+
+
+def peak_rss_mb() -> int:
+    return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20)   # bytes on macOS
+
+
+def is_dictation(text: str) -> bool:
+    m = _TEXT.match(text)
+    return bool(m and m.group("text"))
+
+
+class VoiceInput:
+    """One per voice session. `run_command(text)` must return the service's COMMAND reply dict."""
+
+    def __init__(self, engine: WhisperEngine, mic: SessionMic, ptt: PushToTalk,
+                 run_command: Callable[[str], Dict[str, Any]], is_busy: Callable[[], bool],
+                 feedback: Optional[Feedback] = None, clock: Callable[[], float] = time.monotonic,
+                 emit: Callable[[str], None] = lambda line: print(line, flush=True), spawn: Optional[Callable] = None):
+        self.engine, self.mic, self.ptt = engine, mic, ptt
+        self._run_command, self._external_busy = run_command, is_busy
+        self.feedback, self.clock, self._emit = feedback or Feedback(), clock, emit
+        self._spawn = spawn or (lambda fn: threading.Thread(target=fn, daemon=True).start())
+        self._processing = False
+        self._lock = threading.Lock()
+        self._ticker: Optional[threading.Thread] = None
+        self._open = False
+
+    # --- session lifetime (DECISIONS.md #30: the microphone is open for the whole session) ---
+
+    def open(self) -> Optional[str]:
+        code = self.engine.load() or self.mic.open()
+        self._emit(f"STT_SESSION {code or 'READY'} mode={self.ptt.mode} load_ms={self.engine.load_ms} "
+                   f"peak_rss_mb={peak_rss_mb()}")
+        if code:
+            self.mic.close()
+            return code
+        self._open = True
+        self._ticker = threading.Thread(target=self._tick_loop, daemon=True)
+        self._ticker.start()
+        return None
+
+    def close(self) -> None:
+        self._open = False
+        self.ptt.cancel()
+        self.mic.close()
+
+    def _tick_loop(self) -> None:
+        while self._open:
+            self.tick()
+            time.sleep(0.1)
+
+    # --- key events (from the signed launcher's RegisterEventHotKey) ---
+
+    def busy(self) -> bool:
+        return self._processing or self._external_busy()
+
+    def key_down(self) -> None:
+        if self._open:
+            self._apply(self.ptt.key_down(self.clock(), busy=self.busy()))
+
+    def key_up(self) -> None:
+        if self._open:
+            self._apply(self.ptt.key_up(self.clock()))
+
+    def tick(self) -> None:
+        self._apply(self.ptt.tick(self.clock()))
+
+    def _apply(self, action: Action) -> None:
+        if action is Action.START:
+            self.mic.begin()
+            self.feedback.sound("start")
+        elif action is Action.BUSY:
+            self.feedback.sound("busy")
+            self._emit("STT_BUSY")
+        elif action is Action.END:
+            audio = self.mic.end()
+            self.feedback.sound("end")
+            with self._lock:
+                self._processing = True
+            self._spawn(lambda: self._process(audio))
+
+    # --- one utterance ---
+
+    def _process(self, audio) -> None:
+        try:
+            result = self.engine.transcribe(audio)
+            self._emit(f"STT {result.code or 'OK'} audio_ms={result.audio_ms} decode_ms={result.decode_ms} "
+                       f"peak_rss_mb={peak_rss_mb()}")
+            if result.code:
+                self.feedback.sound("refused")
+                return
+            debug_transcripts.record("whisper_heard", text=result.text)       # opt-in only (DECISIONS.md #28)
+            if is_dictation(result.text):
+                self._emit("STT_REFUSED DICTATION_CONFIRMATION_NOT_BUILT")
+                self.feedback.say("Typing by voice needs a read-back confirmation, which is not built yet.")
+                return
+            reply = self._run_command(result.text)
+            status = reply.get("status")
+            if status == "OK":
+                self.feedback.sound("done")
+            elif status in ("ASKING", "CLARIFICATION_NEEDED"):
+                self.feedback.say(str(reply.get("ask_reason") or "Which one do you mean?"))
+            else:
+                self.feedback.say(str(reply.get("error") or "That did not work."))
+        finally:
+            with self._lock:
+                self._processing = False

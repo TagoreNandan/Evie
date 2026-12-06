@@ -734,7 +734,9 @@ def voice_automation_endpoint(req: VoiceAutomationRequest):
         try:
             res = client.start(session_id)
             if res.get("status") == "OK":
-                return {"status": "OK", "session_id": session_id, "reply": None}
+                # DECISIONS.md #29-#30: tells the page whether this session listens through push-to-talk + whisper
+                return {"status": "OK", "session_id": session_id, "reply": None,
+                        **{k: res.get(k) for k in ("speech_input", "ptt_mode", "stt_status", "settings_code")}}
             err = res.get("error") or "Voice Automation start failed."
             return {"status": "ERROR", "reply": err}
         except ServiceUnavailableError:
