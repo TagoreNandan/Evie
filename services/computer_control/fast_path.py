@@ -291,6 +291,9 @@ def _targets_for(ci: ChooserInput, op: Op):
 
 _DIGIT_WORDS = {"0": "zero", "1": "one", "2": "two", "3": "three", "4": "four", "5": "five", "6": "six",
                 "7": "seven", "8": "eight", "9": "nine"}
+# DECISIONS.md #24: a bare number after click/press names the digit ("click one" = the "1" control), never the
+# pronoun "one" ("that one", "the one" stay references).
+_BARE_NUMBER = re.compile(r"^\s*(?:on\s+)?(?:\d+|" + "|".join(_DIGIT_WORDS.values()) + r")[.!?]*\s*$", re.I)
 
 
 def control_name(t) -> Optional[str]:
@@ -449,7 +452,7 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = (),
     m = _CLICK.match(utterance)
     if m:
         rest = _app_name(m.group("rest"))
-        if not rest or all(w in PRONOUNS for w in rest.split()):
+        if not rest or (not _BARE_NUMBER.match(m.group("rest")) and all(w in PRONOUNS for w in rest.split())):
             return _ask("click", "UNRESOLVED_REFERENCE", "What should I click?")
         if m.group("verb").lower().startswith("double"):
             return _blocked("click", "DOUBLE_CLICK_NOT_ENABLED")

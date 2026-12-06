@@ -9,9 +9,10 @@ typed text or text spans, document contents, secure-field anything, or labels of
 import re
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from services.computer_control.models import ActionRequest, ActionResult, AppIdentity, ObservedTarget, _Strict
+from services.event_log import reason_code as _code
 
 DecisionSource = Literal["fast_path", "chooser", "plan"]
 TEXT_ENTRY_ROLES = frozenset({"AXTextArea", "AXTextField", "AXSecureTextField", "AXComboBox", "AXSearchField"})
@@ -45,6 +46,22 @@ class StepAuditRecord(_Strict):
     risk_tier: Optional[str] = Field(None, max_length=32)
     state_changed: Optional[bool] = None
     obs_id: Optional[str] = Field(None, max_length=64)
+    # DECISIONS.md #26: the machine code of why this row ended as it did (leading code only, never free text).
+    reason_code: Optional[str] = Field(None, max_length=120)
+
+    @model_validator(mode="after")
+    def _blocked_rows_say_why(self):
+        if self.status == "BLOCKED" and self.reason_code in (None, "UNSPECIFIED"):
+            raise ValueError("a BLOCKED audit row must carry a reason code")
+        return self
+
+
+def _reason_code(*reasons: Optional[str]) -> Optional[str]:
+    """The first available reason, reduced to its leading machine code; None when no reason was given."""
+    for reason in reasons:
+        if reason:
+            return _code(reason)
+    return None
 
 
 def safe_label(target: Optional[ObservedTarget]) -> Optional[str]:
@@ -109,7 +126,8 @@ def record_for_result(request: ActionRequest, result: ActionResult, source: Deci
         selected_capability=selected_capability,
         risk_tier=risk_tier,
         state_changed=bool(state_changed_val),
-        obs_id=request.obs_id)
+        obs_id=request.obs_id,
+        reason_code=_reason_code(result.reason))
 
 
 def record_for_decision(session_id: str, step: int, source: DecisionSource, op: Optional[str],
@@ -147,5 +165,6 @@ def record_for_decision(session_id: str, step: int, source: DecisionSource, op: 
         selected_capability=selected_capability,
         risk_tier=risk_tier,
         state_changed=False,
-        obs_id=obs_id)
+        obs_id=obs_id,
+        reason_code=_reason_code(reason, gate.reason if gate is not None else None))
 

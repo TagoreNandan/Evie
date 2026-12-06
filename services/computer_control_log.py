@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS computer_control_steps (
     risk_tier TEXT,
     state_changed INTEGER,
     obs_id TEXT,
+    reason_code TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 CREATE VIEW IF NOT EXISTS gui_control_steps AS SELECT
@@ -45,7 +46,7 @@ FROM computer_control_steps;
 COLUMNS = ("session_id", "step", "op", "decision_source", "target_summary", "gate_decision", "status", "execution",
            "verification", "mechanism", "ax_error", "latency_ms", "state_layers", "tokens_in", "tokens_out",
            "cost_usd", "candidate_count", "selected_target_index", "selected_capability", "risk_tier",
-           "state_changed", "obs_id")
+           "state_changed", "obs_id", "reason_code")
 
 
 def init_computer_control_steps_table(db_path: str) -> None:
@@ -61,6 +62,7 @@ def init_computer_control_steps_table(db_path: str) -> None:
             ("risk_tier", "TEXT"),
             ("state_changed", "INTEGER"),
             ("obs_id", "TEXT"),
+            ("reason_code", "TEXT"),                    # DECISIONS.md #26
         ]
         for col_name, col_type in new_cols:
             if col_name not in existing_cols:

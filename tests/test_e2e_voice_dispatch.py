@@ -187,21 +187,18 @@ class TestEndToEndVoiceDispatchPipeline(unittest.TestCase):
         self.assertLess(t2_duration, 0.5)
 
         # ---------------------------------------------------------------------
-        # 3. "scroll down" -> expect fast-path synthetic scroll event
+        # 3. "scroll down" -> DECISIONS.md #25: never the shortcut bypass; the audited scroll path observes
+        #    and, with no scroll area on screen, refuses with a code instead of posting a wheel event
         # ---------------------------------------------------------------------
         worker.observe.reset_mock()
         mock_post_shortcut.reset_mock()
-        t3_start = time.monotonic()
         res3 = runtime.run("scroll down")
-        t3_duration = time.monotonic() - t3_start
 
         self.assertEqual(res3["status"], "SESSION_ENDED")
-        self.assertEqual(res3["stop_reason"], "SHORTCUT_EXECUTED")
-        self.assertEqual(res3["actions"][0]["shortcut"], "scroll_down")
-
-        worker.observe.assert_not_called()
-        mock_post_shortcut.assert_called_once()
-        self.assertLess(t3_duration, 0.5)
+        self.assertNotEqual(res3["stop_reason"], "SHORTCUT_EXECUTED")
+        self.assertTrue((res3["ask_reason"] or res3["stop_reason"] or "").endswith("NO_SCROLLABLE_AREA"), res3)
+        worker.observe.assert_called()
+        mock_post_shortcut.assert_not_called()
 
         # ---------------------------------------------------------------------
         # 4. "click completely_nonexistent_widget_12345"

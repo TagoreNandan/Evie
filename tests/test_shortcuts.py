@@ -1,5 +1,5 @@
 """
-Unit and Integration Tests for Universal App-Independent Keyboard Shortcut & Synthetic Scroll-Wheel Layer.
+Unit and Integration Tests for the Universal App-Independent Keyboard Shortcut Layer.
 """
 
 import unittest
@@ -7,7 +7,6 @@ from unittest.mock import MagicMock, patch
 
 from services.shortcuts import (
     KeyboardShortcutSpec,
-    ScrollShortcutSpec,
     SHORTCUT_LOOKUP,
     match_shortcut,
     normalize_transcript,
@@ -92,24 +91,10 @@ class TestShortcutMatching(unittest.TestCase):
         self.assertEqual(spec.modifiers, ("cmd", "shift"))
         self.assertEqual(match_shortcut("take screenshot").keycode, 21)
 
-    def test_scroll_shortcut_mappings(self):
-        # Scroll up (delta_y > 0)
-        spec = match_shortcut("scroll up")
-        self.assertIsInstance(spec, ScrollShortcutSpec)
-        self.assertGreater(spec.delta_y, 0)
-
-        spec = match_shortcut("scroll up a bit")
-        self.assertIsInstance(spec, ScrollShortcutSpec)
-        self.assertGreater(spec.delta_y, 0)
-
-        # Scroll down (delta_y < 0)
-        spec = match_shortcut("scroll down")
-        self.assertIsInstance(spec, ScrollShortcutSpec)
-        self.assertLess(spec.delta_y, 0)
-
-        spec = match_shortcut("scroll down a bit")
-        self.assertIsInstance(spec, ScrollShortcutSpec)
-        self.assertLess(spec.delta_y, 0)
+    def test_scroll_is_not_a_shortcut(self):
+        # DECISIONS.md #25: scroll goes through the fast path's audited, gated, verified scroll op
+        for phrase in ("scroll up", "scroll up a bit", "scroll down", "scroll down a bit"):
+            self.assertIsNone(match_shortcut(phrase), phrase)
 
     def test_unmatched_phrases_fall_through(self):
         self.assertIsNone(match_shortcut("click submit button"))

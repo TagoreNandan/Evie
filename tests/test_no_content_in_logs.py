@@ -98,10 +98,13 @@ def test_classifiers_log_no_transcript(captured):
 
 def test_shortcut_layer_logs_no_utterance(captured):
     with patch.object(shortcuts, "post_shortcut_event", return_value=True):
-        result = shortcuts.try_handle_shortcut(f"keep scrolling down {TRANSCRIPT_TOKEN}")
+        result = shortcuts.try_handle_shortcut("Hey Evie, open new tab!")
+        # DECISIONS.md #25 removed the only free-text matcher ("keep scrolling ..."): text never matches now
+        assert shortcuts.try_handle_shortcut(f"keep scrolling down {TRANSCRIPT_TOKEN}") is None
 
     output = captured()
     assert result is not None and "SHORTCUT_EXECUTED" in output        # the logging path really ran
+    assert "new_tab" in output and "open new tab" not in output.lower() and "hey evie" not in output.lower()
     _assert_no_tokens(output)
 
 

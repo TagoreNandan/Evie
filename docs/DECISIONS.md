@@ -395,3 +395,56 @@ which code and tests it changed. Tests are changed only by a ruling here, never 
 - **Status:** the freeze fix is LIVE-VALIDATED for the current browser listening loop. It does not cover the
   whisper loop (spike only, rulings 20-22), which must be retested once wired in. Action outcomes within the run
   (misses, blocks) are a separate matter (task 6), not part of this gate.
+
+## 2026-12-06: Fixes from the freeze-retest run (rows 1006-1083)
+
+### 24. A bare number after click/press means the digit, never the pronoun "one"
+
+- **Cause:** the fast path treats `"one"` as a pronoun (for "that one"), so "click one" asked
+  `UNRESOLVED_REFERENCE` before any control was compared. Rows 1028, 1039, 1040, 1048-1051 and 1054 carry that code;
+  the spoken words are not logged, so which of them were digits is not provable from the rows.
+- **Ruling:** when everything after click/press (optionally "on") is a single number (`0-9` digits or
+  zero-nine), it names that digit and is matched exactly like any other label (`"one"` == `"1"`). "that one",
+  "the one", "this one", "it" and a bare "click" still ask. A number with no matching control is
+  `CONTROL_NOT_FOUND`. No app-specific aliases (no Calculator names).
+- **Code:** `fast_path._BARE_NUMBER`, used only in the click branch.
+- **Tests:** `tests/test_freeze_retest_fixes.py` section 24.
+- **Not covered:** operator words ("plus", "divided by") still match only controls whose label is that word;
+  the Calculator AX dump (task 6) decides whether anything more general is needed.
+
+### 25. Scroll goes through the gate, verification and audit; the shortcut bypass no longer scrolls
+
+- **Cause:** "scroll", "scroll up/down [a bit/a little]", "keep scrolling [up/down]", "continuous scroll[ing]"
+  and ANY utterance containing "continuous" or "keep scrolling" were caught by `services/shortcuts.py` (gap G1):
+  it moved the mouse pointer to the window centre and posted a raw scroll-wheel event, reported VERIFIED with no
+  evidence, and wrote no audit row. That is why rows 1006-1083 contain no `scroll` op.
+- **Ruling:** scrolling is never a shortcut. All scroll entries, `ScrollShortcutSpec`, the pointer-moving helpers
+  and the "continuous"/"keep scrolling" catch-all are deleted. Scroll phrases now fall through to the fast path's
+  bounded scroll grammar: one native scroll area, the gate, the scroll bar's AX value set by a bounded amount,
+  verified by an independent position signal, one audit row. No scroll area means `NO_SCROLLABLE_AREA`; a bare
+  "scroll" asks for a direction; "keep scrolling" is no longer a command.
+- **Expectation changes:** `test_shortcuts.py::test_scroll_shortcut_mappings` became `test_scroll_is_not_a_shortcut`;
+  `test_e2e_voice_dispatch` step 3 now expects the audited path (observe, `NO_SCROLLABLE_AREA`, no wheel event);
+  `test_no_content_in_logs::test_shortcut_layer_logs_no_utterance` uses an exact shortcut, since the free-text
+  matcher it relied on is gone.
+- **Tests:** `tests/test_freeze_retest_fixes.py` section 25 (including "scroll down" through the router to the
+  worker as an audited `scroll` with an ALLOW gate).
+- **G1 progress:** scrolling removed from the bypass. Keyboard shortcuts remain (week 2).
+
+### 26. Every BLOCKED audit row carries a reason code; row 1078
+
+- **Cause:** `record_for_result` never stored `ActionResult.reason`, so a worker or executor refusal AFTER the
+  gate allowed the action was written as `gate_decision = ALLOW:LOW:LOW_ALLOWED`, `status = BLOCKED`, with no
+  cause anywhere. Pre-gate decisions only had their reason inside `gate_decision`.
+- **Ruling:** `computer_control_steps` gains a `reason_code` column (added to existing databases on start), filled
+  for every row from the result's or decision's reason, reduced by `event_log.reason_code` to its leading machine
+  code (free text after the code is never stored). `StepAuditRecord` rejects a BLOCKED record whose code is
+  missing or `UNSPECIFIED`; a rejected write counts as an audit failure and halts the session (fail closed).
+- **Row 1078** (`activate_app` com.apple.calculator, gate ALLOW, BLOCKED, NOT_EXECUTED, no latency): the reason
+  was never written to the database, the service output or the worker log, so it **cannot be recovered**. From
+  the code, three refusals produce exactly that row: `APP_NOT_RUNNING_OR_UNKNOWN` (launch reported failure),
+  `ALREADY_FRONTMOST`, or `FRONTMOST_UNRESOLVED` (the frontmost-app sources disagreed mid-switch). Rows 1079-1081
+  observed Calculator and 1082 quit it, so Calculator was running moments later. With this fix the next such
+  row will name its code.
+- **Tests:** `tests/test_freeze_retest_fixes.py` section 26 (the 1078 shape through the router; code-only storage;
+  the validator; the migration).

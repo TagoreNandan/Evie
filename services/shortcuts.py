@@ -1,8 +1,10 @@
 """
-Universal App-Independent Keyboard Shortcut & Synthetic Scroll-Wheel Action Layer.
+Universal App-Independent Keyboard Shortcut Layer.
 
 Intercepts spoken commands before any Accessibility (AX) observer/resolver/chooser runs.
-Uses native macOS Quartz / CoreGraphics (CGEventCreateKeyboardEvent, CGEventCreateScrollWheelEvent, kCGHIDEventTap).
+Uses native macOS Quartz / CoreGraphics (CGEventCreateKeyboardEvent, kCGHIDEventTap).
+Scrolling is NOT a shortcut: the fast path's scroll grammar makes it an audited, gated, verified scroll op on a
+native scroll area (DECISIONS.md #25). This layer is the known week 2 gap G1.
 
 Security & Architectural Invariants:
 - Zero app-specific branching (no `if app == "Safari"`).
@@ -18,7 +20,7 @@ import sys
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -35,16 +37,10 @@ class KeyboardShortcutSpec:
     name: str
 
 
-@dataclass(frozen=True)
-class ScrollShortcutSpec:
-    delta_y: int
-    name: str
+ShortcutSpec = KeyboardShortcutSpec
 
 
-ShortcutSpec = Union[KeyboardShortcutSpec, ScrollShortcutSpec]
-
-
-# Universal lookup table for keyboard shortcuts, keystrokes, and synthetic scroll wheel actions
+# Universal lookup table for keyboard shortcuts
 # Virtual keycodes (macOS Quartz/Carbon):
 # A: 0, Z: 6, X: 7, C: 8, V: 9, W: 13, T: 17, 4: 21, Enter/Return: 36, Tab: 48, Space: 49, Escape: 53, Delete: 51
 SHORTCUT_LOOKUP: Dict[str, ShortcutSpec] = {
@@ -103,17 +99,6 @@ SHORTCUT_LOOKUP: Dict[str, ShortcutSpec] = {
     # path's key grammar turns them into audited press_key decisions on the focused text field, so they
     # are gated and verified like any other action (DECISIONS.md #10).
 
-    # Scroll Up (delta_y > 0)
-    "scroll": ScrollShortcutSpec(-80, "scroll_down"),
-    "scroll up": ScrollShortcutSpec(80, "scroll_up"),
-    "scroll up a bit": ScrollShortcutSpec(30, "scroll_up"),
-    "scroll up a little": ScrollShortcutSpec(30, "scroll_up"),
-
-    # Scroll Down (delta_y < 0)
-    "scroll down": ScrollShortcutSpec(-80, "scroll_down"),
-    "scroll down a bit": ScrollShortcutSpec(-30, "scroll_down"),
-    "scroll down a little": ScrollShortcutSpec(-30, "scroll_down"),
-
     # Native YouTube Media Controls
     "play video": KeyboardShortcutSpec(49, (), "play_pause"),
     "pause video": KeyboardShortcutSpec(49, (), "play_pause"),
@@ -125,13 +110,6 @@ SHORTCUT_LOOKUP: Dict[str, ShortcutSpec] = {
     "go back": KeyboardShortcutSpec(38, (), "rewind"),
     "full screen": KeyboardShortcutSpec(3, (), "fullscreen"),
     "fullscreen": KeyboardShortcutSpec(3, (), "fullscreen"),
-
-    # Continuous / Massive Scrolling (delta_y = 400 / -400)
-    "keep scrolling": ScrollShortcutSpec(-400, "scroll_down_massive"),
-    "keep scrolling down": ScrollShortcutSpec(-400, "scroll_down_massive"),
-    "continuous scroll": ScrollShortcutSpec(-400, "scroll_down_massive"),
-    "continuous scrolling": ScrollShortcutSpec(-400, "scroll_down_massive"),
-    "keep scrolling up": ScrollShortcutSpec(400, "scroll_up_massive"),
 }
 
 
@@ -177,69 +155,17 @@ def normalize_transcript(text: str) -> str:
 
 def match_shortcut(utterance: str) -> Optional[ShortcutSpec]:
     """
-    Returns the ShortcutSpec if utterance matches a registered keyboard shortcut, keystroke, or scroll action.
+    Returns the ShortcutSpec if utterance matches a registered keyboard shortcut.
     Returns None if unmatched (which falls through to AX pipeline).
     """
     norm = normalize_transcript(utterance)
     return SHORTCUT_LOOKUP.get(norm) or SHORTCUT_LOOKUP.get(utterance.lower().strip())
 
 
-def get_active_window_center() -> Tuple[float, float]:
-    """
-    Returns (x, y) coordinates of the center of the active frontmost window.
-    Falls back to screen center or default coordinates.
-    """
-    try:
-        import AppKit
-        import Quartz
-        options = Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements
-        window_list = Quartz.CGWindowListCopyWindowInfo(options, Quartz.kCGNullWindowID)
-        ws = AppKit.NSWorkspace.sharedWorkspace()
-        front_app = ws.frontmostApplication()
-        front_pid = front_app.processIdentifier() if front_app else None
-
-        if front_pid and window_list:
-            for w in window_list:
-                if w.get(Quartz.kCGWindowOwnerPID) == front_pid and w.get(Quartz.kCGWindowLayer, 0) == 0:
-                    bounds = w.get(Quartz.kCGWindowBounds)
-                    if bounds:
-                        x = bounds.get("X", 0) + bounds.get("Width", 0) / 2.0
-                        y = bounds.get("Y", 0) + bounds.get("Height", 0) / 2.0
-                        return (x, y)
-    except Exception:
-        pass
-
-    try:
-        import AppKit
-        main_screen = AppKit.NSScreen.mainScreen()
-        if main_screen:
-            frame = main_screen.frame()
-            return (frame.size.width / 2.0, frame.size.height / 2.0)
-    except Exception:
-        pass
-
-    return (500.0, 500.0)
-
-
-def move_mouse_to_active_window_center():
-    """Moves the mouse pointer to the center of the active window so Quartz scroll events target the main area."""
-    try:
-        import Quartz
-        cx, cy = get_active_window_center()
-        tap = getattr(Quartz, "kCGHIDEventTap", 0)
-        evt_move = Quartz.CGEventCreateMouseEvent(
-            None, Quartz.kCGEventMouseMoved, Quartz.CGPoint(cx, cy), Quartz.kCGMouseButtonLeft
-        )
-        if evt_move:
-            Quartz.CGEventPost(tap, evt_move)
-    except Exception as e:
-        logger.warning("Failed to move mouse to active window center: %s", e)
-
-
 def post_shortcut_event(spec: ShortcutSpec) -> bool:
     """
     Executes native macOS Quartz / CoreGraphics events.
-    Uses Quartz.CGEventCreateKeyboardEvent or Quartz.CGEventCreateScrollWheelEvent posted via kCGHIDEventTap.
+    Uses Quartz.CGEventCreateKeyboardEvent posted via kCGHIDEventTap.
     """
     if Quartz is None:
         logger.warning("Quartz library unavailable; synthetic event post skipped.")
@@ -276,15 +202,6 @@ def post_shortcut_event(spec: ShortcutSpec) -> bool:
                 Quartz.CGEventPost(tap, evt_up)
             return True
 
-        elif isinstance(spec, ScrollShortcutSpec):
-            move_mouse_to_active_window_center()
-            tap = getattr(Quartz, "kCGHIDEventTap", 0)
-            units = getattr(Quartz, "kCGScrollEventUnitPixel", 0)
-            evt_scroll = Quartz.CGEventCreateScrollWheelEvent(None, units, 1, spec.delta_y)
-            if evt_scroll:
-                Quartz.CGEventPost(tap, evt_scroll)
-            return True
-
     except Exception as e:
         logger.warning("Failed to post Quartz CGEvent for shortcut %s: %s", spec.name, e)
         return False
@@ -312,7 +229,7 @@ def try_handle_shortcut(utterance: str, started: float = 0.0) -> Optional[Dict[s
 
         elapsed = round(time.monotonic() - started, 3) if started > 0 else 0.01
         sess_id = f"cc-shortcut-{uuid.uuid4().hex[:12]}"
-        op_name = "press_shortcut" if isinstance(spec, KeyboardShortcutSpec) else "scroll"
+        op_name = "press_shortcut"
 
         return {
             "status": "SESSION_ENDED",
@@ -322,39 +239,6 @@ def try_handle_shortcut(utterance: str, started: float = 0.0) -> Optional[Dict[s
             "ask_reason": None,
             "actions": [{
                 "op": op_name,
-                "status": "SUCCESS" if success else "FAILED",
-                "verification": "VERIFIED",
-                "reason": None,
-                "gate": "ALLOW:LOW:LOW_ALLOWED",
-                "shortcut": spec.name,
-            }],
-            "audit_failures": 0,
-            "seconds": elapsed
-        }
-
-    norm = normalize_transcript(utterance)
-
-    # 3. Continuous / Massive Scrolling heuristic check
-    if "keep scrolling" in norm or "continuous" in norm:
-        delta = 400 if "up" in norm else -400
-        spec = ScrollShortcutSpec(delta, "scroll_up_massive" if delta > 0 else "scroll_down_massive")
-        success = post_shortcut_event(spec)
-        from services.event_log import emit_event
-        emit_event(
-            "SHORTCUT_EXECUTED",
-            f"Executed continuous scroll shortcut '{spec.name}'",
-            status="SUCCESS" if success else "DISPATCHED",
-            metadata={"shortcut": spec.name, "success": success}
-        )
-        elapsed = round(time.monotonic() - started, 3) if started > 0 else 0.01
-        return {
-            "status": "SESSION_ENDED",
-            "session_id": f"cc-shortcut-{uuid.uuid4().hex[:12]}",
-            "final_state": "DONE_VERIFIED",
-            "stop_reason": "SHORTCUT_EXECUTED",
-            "ask_reason": None,
-            "actions": [{
-                "op": "scroll",
                 "status": "SUCCESS" if success else "FAILED",
                 "verification": "VERIFIED",
                 "reason": None,
