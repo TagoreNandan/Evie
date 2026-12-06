@@ -482,6 +482,8 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = (),
         # Spacing-insensitive, still exact: "AllClear", "all clear" and "allclear" name the same control.
         wanted = (spoken(label) or "").replace(" ", "")
         named = [t for t in ci.targets if wanted and (control_name(t) or "").replace(" ", "") == wanted]
+        if not named and wanted == "to":                  # DECISIONS.md #43: "to" is the digit 2 only when nothing is
+            named = [t for t in ci.targets if (control_name(t) or "").replace(" ", "") == "2"]   # named "to"
         hits = [t for t in _targets_for(ci, Op.CLICK_ELEMENT) if t in named]
         debug_transcripts.record("click_target", said=label, compared=wanted,     # opt-in (DECISIONS.md #28)
                                  label_matches=len(named), actionable_matches=len(hits))

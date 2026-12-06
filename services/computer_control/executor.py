@@ -653,7 +653,8 @@ def _press_key(request, element, window, handles, text, backend, evidence, *, pi
     if before is None:
         raise _Outcome(ActionStatus.BLOCKED, "TEXT_STATE_UNREADABLE")
     original, (location, length) = before
-    _check(length == 0, ActionStatus.BLOCKED, "SELECTION_NOT_EMPTY")   # a key never silently replaces a selection
+    # A key never silently replaces a selection; ESCAPE cannot replace one (DECISIONS.md #44), so it may be pressed.
+    _check(length == 0 or key in NO_TEXT_EFFECT_KEYS, ActionStatus.BLOCKED, "SELECTION_NOT_EMPTY")
     if key in PRESS_KEY_DELTA:
         _check(0 <= location + PRESS_KEY_DELTA[key] <= len(original), ActionStatus.BLOCKED, "CARET_AT_LIMIT")
     evidence.update(key=key, range_before=f"{location},{length}", chars_before=len(original))

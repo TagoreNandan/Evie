@@ -53,6 +53,9 @@ def split_compound_commands(utterance: str) -> List[str]:
     return commands if commands else [utterance.strip()]
 
 
+_VERB_PUNCTUATION = re.compile(r"^((?:switch|change|go)(?:\s+back)?\s+to|[a-z]+)\s*[,;:.!?-]+\s*")
+
+
 def normalize_transcript(text: str) -> str:
     """
     Normalize incoming transcript before matching:
@@ -85,6 +88,10 @@ def normalize_transcript(text: str) -> str:
             if new_t and new_t != t:
                 t = new_t
                 changed = True
+
+    # DECISIONS.md #41: punctuation straight after the leading verb is dropped ("Open, calculator." -> "open
+    # calculator"); whisper writes it, and it is never part of a command. Nothing later in the sentence changes.
+    t = _VERB_PUNCTUATION.sub(r"\1 ", t).strip()
 
     # Strip trailing conversational suffixes
     t = re.sub(r"\s+(?:for\s+me|for\s+us|please|right\s+now|real\s+quick)$", "", t, flags=re.IGNORECASE).strip()

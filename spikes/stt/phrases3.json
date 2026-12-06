@@ -1,0 +1,25 @@
+{
+  "note": "Held-out set for ruling 45: chosen after prompt v2 was frozen (ruling 42); none of these phrases appear in phrases.json, phrases2.json, the ruling 39 run list or the prompt. Say once each, in order.",
+  "command": [
+    "go to Calculator",
+    "click four",
+    "click add",
+    "click five",
+    "click multiply",
+    "click six",
+    "click minus",
+    "click nine",
+    "click divide",
+    "click zero",
+    "click decimal",
+    "close Calculator",
+    "switch to TextEdit",
+    "press return",
+    "press left arrow",
+    "press right arrow",
+    "press down arrow",
+    "go to Finder",
+    "go to TextEdit",
+    "close TextEdit"
+  ]
+}

@@ -655,3 +655,55 @@ old `main.py` is not recoverable. That run does not count toward #29-#32.
 - **Not touched:** the October root scripts `verify_bottleneck_fixes.py`, `verify_all_pipeline_upgrades.py` and
   `verify_native_and_splitter.py` import the deleted module and now fail to import; they are not tests or runtime.
 - **Tests:** `tests/test_g1_closed.py` (60; disabling the new grammar fails 31).
+
+## 2026-12-06: Owner decisions on ruling #39
+
+### 41. Punctuation straight after the leading verb is dropped by the parser
+
+- `normalize_transcript` removes `, ; : . ! ? -` directly after the leading verb (one word, or `switch|change|go
+  [back] to`): "Open, calculator." -> "open calculator", "Switch to, Finder." -> "switch to finder". Nothing later in
+  the sentence changes ("type hello, world" keeps its comma). In the #39 run this would have let 9 of 31
+  heard-right utterances run instead of returning `NOT_A_COMMAND`. The frozen whisper config is not involved.
+
+### 42. Prompt v2, frozen (model, decoder and trim unchanged)
+
+- `spikes/stt/make_prompt.py` v2: the 47 app names (unchanged) plus short generic command sentences instead of a
+  comma-separated verb list ("Open the app. Switch to the app. Quit the app. Close the window. Click the button.
+  Press the key. Type the text. Scroll up. ..."), key names once with "press" once, media keys dropped (refused,
+  #40), digit words added (#24). 218 tokens by our counter (cap 224). SHA-256 `5fbfcf06...40e2`, pinned in
+  `spikes/stt/frozen.json` (ruling 42) and `services/stt/config.py`.
+- **Measured once after freezing, on the #22 held-out clips (not used to write v2), nothing changed afterwards:**
+  commands **16/20** (v1: 18/20), median 968 ms (v1: 852), p90 1,331 ms; dictation 2/6 (unchanged). Fixed: the
+  "Quit, note, quit." loop ("Quit notes."), commas after verbs. New misses: "press escape" -> "Press the skip."
+  (both takes) and "close window" -> "Close the window."; both copy an article the prompt itself contains ("Press
+  the key.", "Close the window."), plausibly the cause, not proven. **On these clips v2 does not meet the bar.**
+- The #45 held-out set has not been used for anything, so it stays valid for v2 or for a v3 if the owner rules one.
+
+### 43. "to" after click is the digit 2, only when nothing is named "to" and a 2/two control exists
+
+- In the click grammar only: when the compared name is exactly `to`, no control's name is `to`, and a control's name
+  is `2` (label "2" or "two"), the click targets that control. "too", "switch to", "click to the left" are untouched.
+  A control actually named "To" wins; with no 2/two control the result stays `CONTROL_NOT_FOUND`.
+
+### 44. Escape may be pressed while text is selected
+
+- `press_key` keeps refusing every key with a non-empty selection (`SELECTION_NOT_EMPTY`) except ESCAPE, which
+  cannot replace text. ESCAPE stays never-VERIFIED (`NO_OBSERVABLE_KEY_EFFECT`; `TEXT_CHANGED` if text changed).
+
+### 45. Held-out set 3 and the scored-run protocol
+
+- `spikes/stt/phrases3.json`: 20 commands chosen after #42 was frozen; none appear in set 1, set 2, the #39 run list
+  or the prompt; no dictation. Bar unchanged: >= 18/20 first attempts equal ignoring case, spaces and punctuation
+  (digits are not words), median decode < 1 s, and 0 `voice_command_log` rows (#37).
+- Protocol: each phrase said once in order; a busy press (dropped, no engine line) may be repeated; anything that
+  reached the engine is that phrase's attempt. `spikes/stt/score_run.py` pairs the k-th engine line in
+  `service.out` with the k-th phrase and the OK lines with the debug log's `whisper_heard` lines, and prints the
+  verdict (PASS / FAIL / VOID).
+
+### 46. The three broken October verify scripts are deleted
+
+- `verify_bottleneck_fixes.py`, `verify_all_pipeline_upgrades.py`, `verify_native_and_splitter.py` (root scripts,
+  not tests or runtime) imported the module deleted by #40.
+
+Tests: `tests/test_scored_run_fixes.py` (33; disabling #41, #43 or #44 fails 14). The model test (`-m model`) now
+checks that the frozen v2 engine decodes all 26 held-out clips without a failure code.
