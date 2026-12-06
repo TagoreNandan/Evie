@@ -1,5 +1,5 @@
 """
-The frozen speech config (DECISIONS.md #21; prompt v2 frozen by #42). Every value here is pinned by a test to
+The frozen speech config (DECISIONS.md #21; v1 prompt restored by #47 after v2 regressed). Every value here is pinned by a test to
 spikes/stt/frozen.json; changing one is a new ruling and a new held-out run, never a tweak.
 """
 import hashlib
@@ -12,7 +12,7 @@ SAMPLE_RATE = 16000
 MODEL_FILE = "ggml-small.bin"                            # multilingual small; never an .en model (TRD 14.2)
 MODEL_SHA256 = "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"
 PROMPT_FILE = os.path.join(HERE, "prompt.txt")
-PROMPT_SHA256 = "5fbfcf066b6e70be4aa415ef98e0a181583f66b2fc360001151803a4859640e2"   # v2, #42
+PROMPT_SHA256 = "5195707fb05fbc1620246f30d058bbcaa5e57d1413fe2b846661c7d162022e29"   # v1, restored by #47
 USE_GPU = True                                          # Metal
 N_THREADS = 4
 LANGUAGE = "en"

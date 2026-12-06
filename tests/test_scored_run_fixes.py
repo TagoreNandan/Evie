@@ -49,22 +49,23 @@ def test_whisper_comma_forms_now_route_as_commands(heard, rule):
     assert router.classify(intent).rule == rule
 
 
-# --- 42. prompt v2, frozen ---
+# --- 47. prompt v1 restored (v2 of #42 retired) ---
 
-def test_prompt_v2_is_frozen_in_both_places():
+V1_SHA256 = "5195707fb05fbc1620246f30d058bbcaa5e57d1413fe2b846661c7d162022e29"            # the ruling #21 freeze
+V2_SHA256 = "5fbfcf066b6e70be4aa415ef98e0a181583f66b2fc360001151803a4859640e2"            # retired by #47
+
+
+def test_the_v1_prompt_is_frozen_in_both_places():
     frozen = json.loads((SPIKE / "frozen.json").read_text())
-    assert frozen["ruling"] == 42 and frozen["prompt_sha256"] == config.PROMPT_SHA256
+    assert frozen["ruling"] == 47 and frozen["prompt_sha256"] == config.PROMPT_SHA256 == V1_SHA256
     assert (SPIKE / "prompt.txt").read_bytes() == (ROOT / "services/stt/prompt.txt").read_bytes()
-    assert config.sha256(config.PROMPT_FILE) == config.PROMPT_SHA256
+    assert config.sha256(config.PROMPT_FILE) == V1_SHA256 != V2_SHA256
     assert frozen["model_sha256"] == config.MODEL_SHA256                              # model unchanged from #21
 
 
-def test_prompt_v2_has_no_comma_after_a_verb_and_one_press():
-    text = (ROOT / "services/stt/prompt.txt").read_text()
-    verbs = ("open", "switch", "quit", "close", "click", "press", "type", "scroll", "copy", "paste", "select", "undo")
-    assert not re.search(r"\b(" + "|".join(verbs) + r")\s*,", text, re.I)
-    assert len(re.findall(r"\bpress\b", text, re.I)) == 1
-    assert "zero one two three four five six seven eight nine" in text
+def test_the_spike_generator_writes_v1_again():
+    src = (SPIKE / "make_prompt.py").read_text()
+    assert 'VERBS = "Open, switch to, quit, close, click, press, type' in src and "COMMANDS = (" not in src
 
 
 # --- 43. "to" is the digit 2 only when nothing is named "to" and a 2/two control exists ---

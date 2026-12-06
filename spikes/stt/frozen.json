@@ -1,12 +1,12 @@
 {
-  "ruling": 42,
+  "ruling": 47,
   "model": "small",
   "model_sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
   "use_gpu": true,
   "n_threads": 4,
   "language": "en",
   "prompt_file": "prompt.txt",
-  "prompt_sha256": "5fbfcf066b6e70be4aa415ef98e0a181583f66b2fc360001151803a4859640e2",
+  "prompt_sha256": "5195707fb05fbc1620246f30d058bbcaa5e57d1413fe2b846661c7d162022e29",
   "trim": {
     "frame_ms": 30,
     "floor_percentile": 10,
@@ -18,5 +18,5 @@
     "compact_exact_min": 0.9,
     "median_latency_ms_below": 1000
   },
-  "note": "ruling 42: prompt v2 (no comma-separated verbs); model, decoder and trim unchanged from ruling 21"
+  "note": "ruling 47: prompt v1 restored (the ruling 21 freeze, held out by ruling 22); v2 (ruling 42) retired; no further prompt tuning before held-out set 3"
 }

@@ -665,7 +665,7 @@ old `main.py` is not recoverable. That run does not count toward #29-#32.
   the sentence changes ("type hello, world" keeps its comma). In the #39 run this would have let 9 of 31
   heard-right utterances run instead of returning `NOT_A_COMMAND`. The frozen whisper config is not involved.
 
-### 42. Prompt v2, frozen (model, decoder and trim unchanged)
+### 42. Prompt v2, frozen (model, decoder and trim unchanged) — RETIRED by #47
 
 - `spikes/stt/make_prompt.py` v2: the 47 app names (unchanged) plus short generic command sentences instead of a
   comma-separated verb list ("Open the app. Switch to the app. Quit the app. Close the window. Click the button.
@@ -707,3 +707,16 @@ old `main.py` is not recoverable. That run does not count toward #29-#32.
 
 Tests: `tests/test_scored_run_fixes.py` (33; disabling #41, #43 or #44 fails 14). The model test (`-m model`) now
 checks that the frozen v2 engine decodes all 26 held-out clips without a failure code.
+
+### 47. Prompt v2 retired; prompt v1 (the ruling #21 freeze) restored; no more prompt tuning before set 3
+
+- **Owner ruling:** v2 (#42) regressed on the #22 held-out clips (commands 16/20 vs v1's 18/20; "Press the skip.",
+  "Close the window."), so it is retired. The whisper prompt is v1 again, byte-for-byte the #21 freeze
+  (SHA-256 `5195707f...2e29`), pinned in `spikes/stt/frozen.json` (now `"ruling": 47`), `services/stt/prompt.txt`
+  and `services/stt/config.py`; `spikes/stt/make_prompt.py` writes v1 again. Model, decoder and trim unchanged.
+- **Kept:** #41 (verb punctuation), #43 ("to" as 2), #44 (Escape with a selection), #45 (set 3 and the scorer),
+  #46 (October scripts deleted). #41 matters more with v1, whose comma-separated verb list is the likely source of
+  the commas after verbs.
+- **No further prompt tuning before held-out set 3.** Set 3 has never been run with any prompt, so it stays held out.
+- **Verified:** the frozen v1 path reproduces ruling #22 exactly (26/26 identical transcripts; commands 18/20,
+  median 808 ms). Suite 2337 passed; `-m model` passed.
