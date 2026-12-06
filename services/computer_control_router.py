@@ -30,7 +30,6 @@ from services.computer_control.orchestrator import Orchestrator
 from services.computer_control.session import ActiveSessionSlot, ComputerControlSession, SessionConflict
 from services import debug_transcripts
 from services.event_log import reason_code
-from services.shortcuts import match_shortcut, try_handle_shortcut
 
 FINDER = "com.apple.finder"
 TOOL_NAME = "computer_control"
@@ -54,10 +53,48 @@ def split_compound_commands(utterance: str) -> List[str]:
     return commands if commands else [utterance.strip()]
 
 
+def normalize_transcript(text: str) -> str:
+    """
+    Normalize incoming transcript before matching:
+    - Lowercase
+    - Strip trailing/leading punctuation
+    - Strip conversational fillers ("please", "can you", "evie", "hey evie", "could you", "i want to", "let's", "go ahead and")
+    - Strip conversational suffixes ("for me", "for us", "please")
+    - Collapse extra whitespace
+    """
+    if not text:
+        return ""
+    t = text.lower().strip()
+    # Strip leading/trailing punctuation except alphanumeric and space
+    t = re.sub(r"^[^\w\s]+|[^\w\s]+$", "", t).strip()
+
+    prefixes = [
+        r"^\s*(?:hey|hi|hello|okay|ok)?\s*evie\b\s*,?\s*",
+        r"^\s*(?:can|could|would)\s+you\s+(?:please\s*)?(?:go\s+ahead\s+and\s+)?",
+        r"^\s*(?:i\s+want\s+(?:you\s+)?to\s+)",
+        r"^\s*(?:let's|lets)\s+",
+        r"^\s*(?:can|could)\s+we\s+(?:please\s*)?",
+        r"^\s*please\s+",
+    ]
+    changed = True
+    while changed:
+        changed = False
+        for p in prefixes:
+            new_t = re.sub(p, "", t, flags=re.IGNORECASE).strip()
+            new_t = re.sub(r"^[^\w\s]+", "", new_t).strip()
+            if new_t and new_t != t:
+                t = new_t
+                changed = True
+
+    # Strip trailing conversational suffixes
+    t = re.sub(r"\s+(?:for\s+me|for\s+us|please|right\s+now|real\s+quick)$", "", t, flags=re.IGNORECASE).strip()
+    # Collapse multiple spaces
+    t = re.sub(r"\s+", " ", t)
+    return t
+
+
 def normalize_conversational_intent(utterance: str) -> List[str]:
     """Conversational NLP intent router: extracts intent from continuous natural speech and handles compound sentences."""
-    from services.shortcuts import normalize_transcript
-    
     parts = split_compound_commands(utterance)
     normalized_intents = []
 
@@ -137,8 +174,6 @@ def classify(utterance: str, installed_apps: Sequence[AppRef] = ()) -> Optional[
     """Conversational NLP classifier: extracts intent and routes to FastPath/AX pipeline."""
     intents = normalize_conversational_intent(utterance)
     for norm_intent in intents:
-        if match_shortcut(utterance) is not None or match_shortcut(norm_intent) is not None:
-            return FastPathResult(kind="DECISION", rule="shortcut", decision={"status": "SHORTCUT"})
         _, norm_text = normalize_voice_transcript(norm_intent)
         ci = ChooserInput(obs_id="text-only", utterance=norm_text[:2000] or " ",
                           app=AppRef(bundle_id="com.evie-assistant.none"), step=1, budget_remaining=0)
@@ -327,10 +362,6 @@ class ComputerControlRuntime:
         return self._done(combined, started)
 
     def _run_single_command(self, utterance: str, started: float) -> Dict[str, Any]:
-        shortcut_res = try_handle_shortcut(utterance, started=started)
-        if shortcut_res is not None:
-            return shortcut_res
-
         raw_transcript, norm_text = normalize_voice_transcript(utterance)
         cmd_text = norm_text if norm_text else utterance
         installed = []

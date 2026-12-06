@@ -81,7 +81,7 @@ which code and tests it changed. Tests are changed only by a ruling here, never 
 
 ## Known gaps (not yet ruled on)
 
-### G1. Shortcut layer bypasses the gate, the worker and verification (week 2)
+### G1. Shortcut layer bypasses the gate, the worker and verification (week 2) — CLOSED by #40 (2026-12-06)
 
 - **Found:** 2026-12-05, week 1 task 4.
 - **What:** `ComputerControlRuntime._run_single_command` calls `services/shortcuts.try_handle_shortcut` *before*
@@ -429,7 +429,7 @@ which code and tests it changed. Tests are changed only by a ruling here, never 
   matcher it relied on is gone.
 - **Tests:** `tests/test_freeze_retest_fixes.py` section 25 (including "scroll down" through the router to the
   worker as an audited `scroll` with an ALLOW gate).
-- **G1 progress:** scrolling removed from the bypass. Keyboard shortcuts remain (week 2).
+- **G1 progress:** scrolling removed from the bypass. Keyboard shortcuts remain (week 2). Closed by #40.
 
 ### 26. Every BLOCKED audit row carries a reason code; row 1078
 
@@ -595,3 +595,63 @@ old `main.py` is not recoverable. That run does not count toward #29-#32.
   with Wi-Fi off and no other interface up. Whether Chrome also sends audio when online is not established here.
 - Wi-Fi off remains part of the offline evidence for Evie's own traffic, but it is not evidence about which input
   listened. #37 is that test.
+
+## 2026-12-06: Scored whisper run and G1
+
+### 39. Scored whisper-only run: FAILS the bar (15/20 first attempts)
+
+- **Run:** owner, 20 fixed commands (`open Calculator`, `click one|two|plus|three|equals|all clear|seven|times|
+  eight|percent`, `switch to Finder`, `open TextEdit`, `press enter|tab|space`, `select all`, `press escape`,
+  `quit TextEdit`, `quit Calculator`), push-to-talk hold, Chrome quit, page in Safari, `EVIE_DEBUG_TRANSCRIPTS=1`
+  (ruling #28), audit rows 1234-1269. **Valid under #37:** `voice_command_log` gained 0 rows.
+- **Scoring (ruling #22's measure):** a command is correct if whisper's FIRST transcript equals the phrase ignoring
+  case, spaces and punctuation.
+
+  | Measure | Result | Bar | |
+  |---|---|---|---|
+  | First-attempt transcripts | **15/20** (16/20 if "8" counts as "eight") | >= 18/20 | **FAIL** |
+  | Median decode (31 utterances) | **900 ms** (p90 985, max 1,134; no timeouts) | < 1 s | pass |
+  | Any attempt correct | 17/20 | (not the bar) | |
+
+- **Hearing misses (first attempt):** "two" -> "to" (both tries; Chrome made the same error), "plus" -> "press"
+  (both tries), "eight" -> "8" (formatting only), "open TextEdit" -> "Open, finder.", "quit TextEdit" -> "Quit,
+  exit it." (later tries "Quit, Extedit." twice, "Quit, text edit." once).
+- **Parsing misses (heard right, refused by Evie):** whisper wrote a comma after the verb in 9 of 31 utterances
+  ("Open, calculator.", "Quit, calculator." x3, "Quit, text edit.", ...); the normalizer keeps it, so the fast path
+  returns `NOT_A_COMMAND` (no session, no audit row). Likely trigger: the frozen prompt lists verbs comma-separated
+  ("Open, switch to, quit, close, ..."); plausible, not proven.
+- **Also seen:** "select all" ran through the shortcut bypass (unaudited; closed by #40); "press escape" after it was
+  refused `SELECTION_NOT_EMPTY` (ruling #16 also blocks keys that cannot replace a selection).
+- **Status:** whisper small + push-to-talk is NOT LIVE-VALIDATED against the bar. Open decisions for the owner:
+  strip punctuation after the leading verb (normalizer, not the frozen config); re-word the prompt without verb
+  commas and fewer "press" (new freeze + held-out run); whether "click to" may mean the digit 2; whether Escape may
+  be pressed with a selection.
+- **Memory:** peak RSS 592 MB (undercounts Metal); no `footprint` captured, so live memory is still unmeasured.
+
+### 40. G1 closed: no keyboard shortcut bypasses the gate, verification or audit
+
+- `services/shortcuts.py` is **deleted** and the router no longer consults any shortcut table, so no spoken command
+  can post a key without the gate, the executor's verification and an audit row. Its transcript normalizer
+  (fillers, punctuation, whitespace) moved unchanged into `computer_control_router.normalize_transcript`.
+- **Every former shortcut phrase now:**
+  - `copy` / `copy that` / `copy selection`, `paste` / `paste that`, `select all` / `select all text`: the fast
+    path's existing LOW-risk, verified, audited ops (`copy_selection`, `paste_clipboard`, `select_text`).
+  - `undo` / `undo that` (Command+Z) and `new tab` / `open (a) new tab` (Command+T): the closed `press_shortcut` op
+    through the gate. `press_shortcut` is MEDIUM risk, so the gate refuses them today (`MEDIUM_BLOCKED`, audited,
+    nothing posted) until a ruling enables them. "click new tab" now clicks a control named "new tab".
+  - Refused in the fast path with a code (audited): `cut` -> `CUT_NOT_ENABLED`; next/previous/switch tab ->
+    `TAB_SWITCH_NOT_ENABLED`; screenshot -> `SCREENSHOT_NOT_ENABLED` (PRD non-goal); play/pause[ video] ->
+    `MEDIA_KEYS_NOT_BUILT` (media keys belong to the helper, not built); fast forward / skip forward / rewind /
+    full screen -> `APP_SPECIFIC_SHORTCUT_REMOVED` (they were YouTube letter keys, hard rule 1); close tab ->
+    `TAB_CLOSE_NOT_ENABLED` (#11); go back -> `BROWSER_NOT_ENABLED`.
+- Keyboard events are created only in `services/computer_control/macos_actions.py` (the executor's backend) and in
+  `services/cc_live_validation/` (owner-run probes started as their own launcher modes, never imported by the
+  runtime); a test pins both facts.
+- **Expectation changes:** `tests/test_shortcuts.py` deleted (its subject is gone; its normalization cases moved to
+  `tests/test_g1_closed.py`); `test_e2e_voice_dispatch` step 2 ("new tab") now expects observation and a gate
+  refusal instead of an instant unaudited shortcut; `test_computer_control_worker` proves the loop stays ready with
+  a second observing command instead of a shortcut; `test_no_content_in_logs` drops its shortcut-layer case;
+  `test_live_run_fixes` and `test_freeze_retest_fixes` assert the module is gone.
+- **Not touched:** the October root scripts `verify_bottleneck_fixes.py`, `verify_all_pipeline_upgrades.py` and
+  `verify_native_and_splitter.py` import the deleted module and now fail to import; they are not tests or runtime.
+- **Tests:** `tests/test_g1_closed.py` (60; disabling the new grammar fails 31).

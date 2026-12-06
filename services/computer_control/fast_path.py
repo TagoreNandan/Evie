@@ -179,6 +179,20 @@ def _observation_from_ci(ci: ChooserInput) -> Observation:
         fingerprint="ci_synthetic",
     )
 
+# DECISIONS.md #40: the phrases of the removed shortcut bypass (gap G1). "undo" and "new tab" are members of the
+# closed press_shortcut set and go through the gate like any action (MEDIUM risk: the gate refuses them, audited,
+# until a ruling enables them); every other former shortcut is refused here with its own code. Nothing posts a key.
+_FORMER_SHORTCUTS = tuple((re.compile(pattern + r"\s*[.!?]?\s*$", re.I), kind, value) for pattern, kind, value in (
+    (r"^\s*undo(?:\s+(?:that|it))?", "ACTION", "Command+Z"),
+    (r"^\s*(?:open\s+)?(?:a\s+)?new\s+tab", "ACTION", "Command+T"),     # "click new tab" clicks a control
+    (r"^\s*cut(?:\s+(?:that|it|this))?", "BLOCKED", "CUT_NOT_ENABLED"),
+    (r"^\s*(?:(?:switch|go)\s+(?:to\s+)?(?:the\s+)?)?(?:next|previous|prev)\s+tab|^\s*switch\s+tabs?", "BLOCKED",
+     "TAB_SWITCH_NOT_ENABLED"),
+    (r"^\s*(?:take\s+)?(?:a\s+)?screen\s*shot", "BLOCKED", "SCREENSHOT_NOT_ENABLED"),
+    (r"^\s*(?:play|pause)(?:\s+(?:the\s+)?(?:video|music|song))?", "BLOCKED", "MEDIA_KEYS_NOT_BUILT"),
+    (r"^\s*(?:fast\s+forward|skip\s+forward|rewind|full\s*screen)", "BLOCKED", "APP_SPECIFIC_SHORTCUT_REMOVED"),
+))
+
 BLOCKED_VERBS = {
     "delete": "DESTRUCTIVE_NOT_ENABLED", "remove": "DESTRUCTIVE_NOT_ENABLED", "erase": "DESTRUCTIVE_NOT_ENABLED",
     "trash": "DESTRUCTIVE_NOT_ENABLED", "send": "SENDING_NOT_ENABLED", "email": "SENDING_NOT_ENABLED",
@@ -403,6 +417,12 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = (),
         return FastPathResult(kind="STOP", rule="stop")
     if bare in DONE_PHRASES:
         return _decision("done", {"status": "DONE"})
+
+    for pattern, kind, value in _FORMER_SHORTCUTS:             # DECISIONS.md #40 (closes gap G1)
+        if pattern.match(utterance):
+            if kind == "ACTION":
+                return _action("shortcut", ci, Op.PRESS_SHORTCUT, args={"shortcut": value})
+            return _blocked("shortcut", value)
 
     m = _KEY.match(utterance)
     if m or _NEW_LINE.match(utterance):

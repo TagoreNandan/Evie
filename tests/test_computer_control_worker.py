@@ -273,10 +273,11 @@ def test_voice_session_loop_remains_ready_after_observe_timeout():
     assert res1["status"] == "OBSERVE_FAILED"
     assert "OBSERVE_TIMEOUT" in res1["reason"]
 
-    # Voice session loop remains active & ready for next command
-    shortcut_res = runtime.run("open new tab")
-    assert shortcut_res["status"] == "SESSION_ENDED"
-    assert shortcut_res["stop_reason"] == "SHORTCUT_EXECUTED"
+    # Voice session loop remains active & ready for next command: it is accepted and observes again (no BUSY, no
+    # stuck session). DECISIONS.md #40: there is no shortcut bypass left that could skip observation.
+    res2 = runtime.run("type hello")
+    assert res2["status"] == "OBSERVE_FAILED" and mock_worker.observe.call_count == 2
+    assert runtime.slot.current is None
 
 
 def test_serve_routes_observe_only_when_its_own_probe_is_ready():

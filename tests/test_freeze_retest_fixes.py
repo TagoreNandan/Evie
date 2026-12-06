@@ -8,7 +8,6 @@ import sqlite3
 import pytest
 
 from cc_fixtures import TEXT_AREA, FakeClock, observation
-from services import shortcuts
 from services.computer_control.audit import StepAuditRecord, record_for_decision
 from services.computer_control.chooser import AskDecision, BlockedDecision, ValidatedAction
 from services.computer_control.chooser_boundary import choose
@@ -65,20 +64,12 @@ SCROLL_PHRASES = ("scroll", "scroll down", "scroll up", "scroll down a bit", "sc
 
 
 @pytest.mark.parametrize("utterance", SCROLL_PHRASES)
-def test_no_scroll_phrase_is_a_shortcut(utterance):
-    assert shortcuts.match_shortcut(utterance) is None
-    assert shortcuts.try_handle_shortcut(utterance) is None
-
-
-def test_the_shortcut_layer_cannot_post_scroll_or_move_the_pointer():
-    source = inspect.getsource(shortcuts)
-    for banned in ("ScrollWheelEvent", "kCGEventMouseMoved", "CGEventCreateMouseEvent", "ScrollShortcutSpec"):
-        assert banned not in source
-    assert not any("scroll" in phrase for phrase in shortcuts.SHORTCUT_LOOKUP)
-
-
-def test_any_utterance_mentioning_continuous_is_no_longer_a_scroll():
-    assert shortcuts.try_handle_shortcut("make the beep continuous") is None
+def test_no_scroll_phrase_bypasses_the_gate(utterance):
+    import importlib.util
+    from services import computer_control_router as router
+    assert importlib.util.find_spec("services.shortcuts") is None                    # whole bypass removed (#40)
+    fp = router.classify(utterance)
+    assert fp is None or fp.rule != "shortcut"
 
 
 def test_scroll_down_reaches_the_worker_as_an_audited_gated_scroll(tmp_path):

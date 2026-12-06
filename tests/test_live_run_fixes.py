@@ -15,7 +15,6 @@ from services.computer_control.fast_path import fast_path
 from services.computer_control.gate import context_for, evaluate
 from services.computer_control.models import ClickElementArgs, Op, ResolutionMethod, ResolvedTarget
 from services.computer_control.orchestrator import Orchestrator
-from services.shortcuts import SHORTCUT_LOOKUP
 from test_computer_control_audit import MemLog
 from test_computer_control_completion import Live, SCOPE, _exec, _idx, _request
 from test_computer_control_executor import Clock, textedit
@@ -86,8 +85,8 @@ def test_click_enter_stays_a_click_and_bare_delete_stays_destructive():
 
 
 def test_single_keys_left_the_shortcut_bypass():
-    gone = {"press_enter", "press_tab", "press_space", "press_escape", "press_delete"}
-    assert not [k for k, v in SHORTCUT_LOOKUP.items() if v.name in gone]
+    import importlib.util
+    assert importlib.util.find_spec("services.shortcuts") is None                    # the bypass is gone (#40)
     assert router.classify("press enter").rule == "key"
 
 

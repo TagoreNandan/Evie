@@ -2,7 +2,7 @@
 Automated End-to-End Dry Run Integration Test for Evie Voice Dispatch Pipeline.
 
 Validates the full pipeline flow:
-  transcript -> normalization -> shortcut fast-path -> AX fallback -> error handling / clarification
+  transcript -> normalization -> fast path -> AX -> error handling / clarification
 
 Simulated Sequential Flow:
 1. "open Safari" -> App launch/activation (activate_app)
@@ -118,8 +118,7 @@ def _mock_worker():
 
 
 class TestEndToEndVoiceDispatchPipeline(unittest.TestCase):
-    @patch("services.shortcuts.post_shortcut_event", return_value=True)
-    def test_e2e_dry_run_voice_dispatch_pipeline(self, mock_post_shortcut):
+    def test_e2e_dry_run_voice_dispatch_pipeline(self):
         start_time = time.monotonic()
         worker = _mock_worker()
 
@@ -170,35 +169,30 @@ class TestEndToEndVoiceDispatchPipeline(unittest.TestCase):
         self.assertLess(t1_duration, 1.0)
 
         # ---------------------------------------------------------------------
-        # 2. "new tab" -> expect fast-path Cmd+T shortcut, zero AX traversal
+        # 2. "new tab" -> DECISIONS.md #40: no shortcut bypass; it observes, becomes the closed press_shortcut
+        #    Command+T and goes through the gate, which refuses MEDIUM-risk shortcuts (audited, nothing posted)
         # ---------------------------------------------------------------------
         worker.observe.reset_mock()
-        t2_start = time.monotonic()
+        worker.act.reset_mock()
         res2 = runtime.run("new tab")
-        t2_duration = time.monotonic() - t2_start
 
         self.assertEqual(res2["status"], "SESSION_ENDED")
-        self.assertEqual(res2["stop_reason"], "SHORTCUT_EXECUTED")
-        self.assertEqual(res2["actions"][0]["shortcut"], "new_tab")
-
-        # Zero AX traversal verification
-        worker.observe.assert_not_called()
-        mock_post_shortcut.assert_called_once()
-        self.assertLess(t2_duration, 0.5)
+        self.assertNotEqual(res2["stop_reason"], "SHORTCUT_EXECUTED")
+        self.assertIn("MEDIUM_BLOCKED", str(res2["stop_reason"]))
+        worker.observe.assert_called()
+        worker.act.assert_not_called()
 
         # ---------------------------------------------------------------------
         # 3. "scroll down" -> DECISIONS.md #25: never the shortcut bypass; the audited scroll path observes
         #    and, with no scroll area on screen, refuses with a code instead of posting a wheel event
         # ---------------------------------------------------------------------
         worker.observe.reset_mock()
-        mock_post_shortcut.reset_mock()
         res3 = runtime.run("scroll down")
 
         self.assertEqual(res3["status"], "SESSION_ENDED")
         self.assertNotEqual(res3["stop_reason"], "SHORTCUT_EXECUTED")
         self.assertTrue((res3["ask_reason"] or res3["stop_reason"] or "").endswith("NO_SCROLLABLE_AREA"), res3)
         worker.observe.assert_called()
-        mock_post_shortcut.assert_not_called()
 
         # ---------------------------------------------------------------------
         # 4. "click completely_nonexistent_widget_12345"

@@ -2,7 +2,7 @@
 PRD S8 / TRD 18: runtime logs carry codes, roles, rule IDs and timings - never transcripts or screen text.
 
 Injects a unique transcript token and a unique on-screen label token, drives the real adapters, observer,
-resolver, gate, executor, shortcut layer and worker crash path, then asserts neither token appears in
+resolver, gate, executor and worker crash path, then asserts neither token appears in
 stdout, stderr, any logger record, or the diagnostic event log (messages and metadata).
 """
 
@@ -16,7 +16,6 @@ from unittest.mock import patch
 import pytest
 
 import test_universal_e2e_user_journey as e2e
-from services import shortcuts
 from services.computer_control import worker as W
 from services.computer_control.classifier import classify_intent_deterministic
 from services.event_log import get_event_log, reason_code
@@ -93,18 +92,6 @@ def test_classifiers_log_no_transcript(captured):
 
     output = captured()
     assert "2 CLASSIFY" in output
-    _assert_no_tokens(output)
-
-
-def test_shortcut_layer_logs_no_utterance(captured):
-    with patch.object(shortcuts, "post_shortcut_event", return_value=True):
-        result = shortcuts.try_handle_shortcut("Hey Evie, open new tab!")
-        # DECISIONS.md #25 removed the only free-text matcher ("keep scrolling ..."): text never matches now
-        assert shortcuts.try_handle_shortcut(f"keep scrolling down {TRANSCRIPT_TOKEN}") is None
-
-    output = captured()
-    assert result is not None and "SHORTCUT_EXECUTED" in output        # the logging path really ran
-    assert "new_tab" in output and "open new tab" not in output.lower() and "hey evie" not in output.lower()
     _assert_no_tokens(output)
 
 
