@@ -11,6 +11,7 @@ SOUNDS = {
     "busy": "/System/Library/Sounds/Basso.aiff",
     "refused": "/System/Library/Sounds/Funk.aiff",
     "done": "/System/Library/Sounds/Glass.aiff",
+    "ready": "/System/Library/Sounds/Purr.aiff",          # DECISIONS.md #36: the command lock is free again
 }
 
 

@@ -547,4 +547,51 @@ router, gate, audit) under one lock. Status lines carry codes and numbers only. 
   Evie says that typing by voice needs a read-back confirmation and logs `STT_REFUSED
   DICTATION_CONFIRMATION_NOT_BUILT`. Held-out dictation was 2/6 exact (ruling #22).
 - **Status of #29-#33:** IMPLEMENTED and TESTED. Not LIVE-VALIDATED: needs the owner's run (microphone prompt,
-  hotkey, 20 commands with Wi-Fi off, live memory).
+  hotkey, 20 commands with Wi-Fi off, live memory). **Corrected by #38:** Wi-Fi off does not show that only
+  whisper listened; #37 sets the test.
+
+## 2026-12-06: Fixes from the first live whisper run (rows 1184-1214)
+
+Diagnosis (codes and timestamps only): Wi-Fi was off 11:46:14-11:53:10 local (airportd `SET POWER OFF` from
+ControlCenter; configd showed no interface until 11:53:12), yet `main.py` logged 16 browser-origin commands
+(`voice_command_log` 1116-1131, 11:50:04-11:52:46) during the run. Chrome's speech recognition was still active and
+recognized speech with no network, so every utterance reached Evie twice: e.g. 1186 (browser "open", SUCCESS) then
+1188 (push-to-talk copy, `ALREADY_FRONTMOST`). The three `UNRESOLVED_REFERENCE` rows (1189, 1192, 1201) are all
+browser-origin (Chrome's bare "Click"). The 7 `STT_BUSY` presses landed while Chrome's copy of the previous
+command still held the lock (about 6 s per executed Calculator click, about 3 s per question). The 5
+`STT_SESSION READY` lines were 5 START requests across 2 service processes (peak RSS fell 629 -> 519 MB between
+lines 3 and 4, impossible within one process), each reloading the model. Whether the page ran an old `app.js` or an
+old `main.py` is not recoverable. That run does not count toward #29-#32.
+
+### 34. A whisper session refuses browser commands (BROWSER_INPUT_DISABLED)
+
+- While a whisper voice input is open, the service refuses every COMMAND that did not come from push-to-talk with
+  `BROWSER_INPUT_DISABLED` and prints `1 COMMAND_REFUSED BROWSER_INPUT_DISABLED`; the router never sees it. The
+  page's own check (#29) is no longer the only guard. Browser sessions are unchanged. `main.py` still writes its
+  `voice_command_log` row for the refused command, which #37 relies on.
+
+### 35. The whisper model loads once per service process
+
+- The engine is created on the first whisper START and kept for the life of the service; STOP and a new START
+  reuse it (the first live START took 10,913 ms cold; each later START had reloaded it).
+
+### 36. A ready sound when the command lock frees
+
+- After a push-to-talk command finishes (and after its spoken reply, if any), Evie plays a "ready" sound once the
+  lock is free and nothing else is running, so you know the next press will be accepted. No ready sound after a
+  refusal that never took the lock. (`say` replies are not awaited, so a long reply can overlap the sound.)
+
+### 37. The next whisper run counts only if voice_command_log gets zero rows
+
+- A whisper live run is valid only if `voice_command_log` (repo `evie.db`, written by `main.py` for every browser
+  command, refused or not) gains **zero rows** between the run's first and last audit row. Any row means the browser
+  was still sending and the run is void.
+
+### 38. Correction: Chrome's speech recognition worked with no network
+
+- Earlier statements (this file's #33 status line; the run steps given for #29-#33; an `ui/app.js` comment saying
+  the browser "sends audio to Google") assumed Chrome's speech recognition needs the internet, so that a Wi-Fi-off
+  run would show only whisper listened. The 2026-12-06 run disproves that on this Mac: Chrome kept recognizing
+  with Wi-Fi off and no other interface up. Whether Chrome also sends audio when online is not established here.
+- Wi-Fi off remains part of the offline evidence for Evie's own traffic, but it is not evidence about which input
+  listened. #37 is that test.

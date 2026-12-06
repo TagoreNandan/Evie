@@ -797,6 +797,8 @@ def voice_automation_endpoint(req: VoiceAutomationRequest):
     if res.get("session_failed") or res.get("error") in ("INVALID_SESSION", "SESSION_FAILED"):
         return session_ended
     err = res.get("error") or "Computer control action failed."
+    if err == "BROWSER_INPUT_DISABLED":                           # DECISIONS.md #34
+        err = "This session listens through push-to-talk on the Mac, so browser speech is ignored."
     if err.startswith("COMMAND_FAILED"):
         err = "That command failed, so I did nothing more. Voice automation is still on."
     return {"status": "ERROR", "reply": err}

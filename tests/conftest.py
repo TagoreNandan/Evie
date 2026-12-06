@@ -102,6 +102,11 @@ def fast_test_boundary(request, monkeypatch, tmp_path):
     import services.debug_transcripts as debug_transcripts
     monkeypatch.delenv(debug_transcripts.ENV, raising=False)
     monkeypatch.setattr(debug_transcripts, "PATH", str(tmp_path / "evie_debug" / "debug_transcripts.log"))
+    # --- Voice input settings and the whisper model: never the real ~/.evie (DECISIONS.md #29-#35) ---
+    import services.stt.config as stt_config
+    import services.stt.settings as stt_settings
+    monkeypatch.setattr(stt_settings, "settings_path", lambda: str(tmp_path / "evie_voice" / "voice_settings.json"))
+    monkeypatch.setattr(stt_config, "models_dir", lambda: str(tmp_path / "evie_voice" / "models"))
 
     try:
         yield attempts  # a test may inspect (and clear) deliberate, expected attempts

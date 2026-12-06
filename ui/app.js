@@ -773,7 +773,7 @@ async function toggleVoiceAutomation() {
     (text) => executeVoiceAutomationCommand(text, newSessionId));
 
   // DECISIONS.md #29-#30: a whisper session listens in the signed service through push-to-talk; the browser's
-  // speech recognition (which sends audio to Google) is not started at all.
+  // speech recognition is not started at all (and the service refuses browser commands, #34).
   if (automationStart && automationStart.speech_input === 'whisper') {
     const ready = automationStart.stt_status === 'READY';
     const how = automationStart.ptt_mode === 'toggle' ? 'press Control+Option+E to start and again to stop'

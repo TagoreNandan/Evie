@@ -100,6 +100,7 @@ class VoiceInput:
     # --- one utterance ---
 
     def _process(self, audio) -> None:
+        ran_command = False
         try:
             result = self.engine.transcribe(audio)
             self._emit(f"STT {result.code or 'OK'} audio_ms={result.audio_ms} decode_ms={result.decode_ms} "
@@ -113,6 +114,7 @@ class VoiceInput:
                 self.feedback.say("Typing by voice needs a read-back confirmation, which is not built yet.")
                 return
             reply = self._run_command(result.text)
+            ran_command = True
             status = reply.get("status")
             if status == "OK":
                 self.feedback.sound("done")
@@ -123,3 +125,5 @@ class VoiceInput:
         finally:
             with self._lock:
                 self._processing = False
+        if ran_command and self._open and not self.busy():
+            self.feedback.sound("ready")              # DECISIONS.md #36: the lock is free; the next press is accepted

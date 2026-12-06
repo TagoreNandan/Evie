@@ -67,6 +67,7 @@ class VoiceAutomationService:
         self._command_lock = threading.Lock()
         self.voice = None                                   # services.stt.voice_input.VoiceInput, whisper sessions only
         self.voice_factory = _make_voice_input
+        self.engine = None                                  # DECISIONS.md #35: one whisper model per service process
 
     # --- push-to-talk voice input (DECISIONS.md #29-#33) ---
 
@@ -94,7 +95,7 @@ class VoiceAutomationService:
         raw = json.dumps({"op": "COMMAND", "session_id": self.active_session_id, "transcript": text,
                           "request_id": f"ptt-{uuid.uuid4().hex[:12]}"}).encode("utf-8")
         with self._command_lock:
-            return self.handle_message(raw, True)[0]
+            return self.handle_message(raw, True, source="ptt")[0]
 
     def on_key_event(self, line: str) -> None:
         voice = self.voice
@@ -126,13 +127,13 @@ class VoiceAutomationService:
             self.runtime = None
             set_runtime(None)
 
-    def handle_message(self, raw_data: bytes, authenticated: bool) -> Tuple[Dict[str, Any], bool]:
+    def handle_message(self, raw_data: bytes, authenticated: bool, source: str = "ipc") -> Tuple[Dict[str, Any], bool]:
         """
         A failure while handling ONE message is a bounded error reply on the same connection - never a reason to
         drop the connection, the session or the runtime. Only a dead worker is reported as a SESSION failure.
         """
         try:
-            return self._handle_message(raw_data, authenticated)
+            return self._handle_message(raw_data, authenticated, source)
         except Exception as e:
             try:
                 req = json.loads(raw_data.decode("utf-8"))
@@ -152,7 +153,7 @@ class VoiceAutomationService:
         status = getattr(self.worker, "status", None) if self.worker is not None else None
         return status is not None and status.state in (WorkerState.FAILED, WorkerState.STOPPED)
 
-    def _handle_message(self, raw_data: bytes, authenticated: bool) -> Tuple[Dict[str, Any], bool]:
+    def _handle_message(self, raw_data: bytes, authenticated: bool, source: str = "ipc") -> Tuple[Dict[str, Any], bool]:
         if len(raw_data) > MAX_MESSAGE_BYTES:
             return {"status": "ERROR", "error": "OVERSIZED_MESSAGE"}, authenticated
 
@@ -225,6 +226,10 @@ class VoiceAutomationService:
         elif op == "COMMAND":
             if not session_id or session_id != self.active_session_id:
                 return {"status": "ERROR", "request_id": request_id, "session_id": session_id, "error": "INVALID_SESSION"}, True
+            if source != "ptt" and self.voice is not None:   # DECISIONS.md #34: whisper session = push-to-talk only
+                print("1 COMMAND_REFUSED BROWSER_INPUT_DISABLED", flush=True)
+                return {"status": "ERROR", "request_id": request_id, "session_id": session_id,
+                        "error": "BROWSER_INPUT_DISABLED"}, True
 
             transcript = req.get("transcript")
             if not isinstance(transcript, str) or not transcript.strip() or len(transcript) > 2000:
@@ -393,7 +398,9 @@ def _make_voice_input(service: "VoiceAutomationService", settings):
     from services.stt.engine import WhisperEngine
     from services.stt.ptt import PushToTalk
     from services.stt.voice_input import VoiceInput
-    return VoiceInput(WhisperEngine(), SessionMic(), PushToTalk(settings.ptt_mode), service.run_voice_command,
+    if service.engine is None:                              # DECISIONS.md #35: loaded once, kept across sessions
+        service.engine = WhisperEngine()
+    return VoiceInput(service.engine, SessionMic(), PushToTalk(settings.ptt_mode), service.run_voice_command,
                       is_busy=service._command_lock.locked)
 
 
