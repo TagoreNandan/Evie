@@ -46,6 +46,11 @@ def words(text: str) -> list[str]:
     return re.sub(r"[^a-z0-9' ]+", " ", text).split()
 
 
+def compact(text: str) -> str:
+    """Lowercase letters and digits only, so "photobooth" == "Photo Booth" and "dont" == "don't"."""
+    return "".join(words(text)).replace("'", "")
+
+
 def word_errors(reference: str, hypothesis: str) -> tuple[int, int]:
     """(word edit distance, reference word count). Word accuracy = 1 - errors / count."""
     ref, hyp = words(reference), words(hypothesis)

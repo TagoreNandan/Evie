@@ -305,8 +305,43 @@ which code and tests it changed. Tests are changed only by a ruling here, never 
   this mic as-is.
 - **Status:** measured on real recordings for the spike only; not wired into Evie. One take per phrase, one speaker,
   ten phrases: too small to pick a model on accuracy alone.
-- **Proposed next steps (owner to rule):** (1) push-to-talk release ends the utterance; VAD only trims, never decides
+- **Accepted by the owner (2026-12-06), proposals 1-4:** (1) push-to-talk release ends the utterance; VAD only trims, never decides
   the end; (2) re-test both models with a command-vocabulary `initial_prompt` (verbs, key names, allow-listed app
   names) and with the clips trimmed; (3) `type` dictation reads back / confirms before typing until accuracy is
   measured on more takes; (4) model choice deferred until (2): base on Metal fits the latency budget, small on CPU
   was the most accurate but ~1.8 s.
+
+### 21. Trim + command-vocabulary prompt: whisper small on Metal meets the bar; base and CPU do not
+
+- **Owner's pass bar:** >= 9/10 exact ignoring spaces and punctuation ("compact exact"), and median latency < 1 s.
+- **Setup:** the same 10 owner clips as ruling #20, no re-recording. `trim.py` trims by frame energy (noise floor =
+  10th percentile of 30 ms frames; speech = >= 15 dB above it; 200 ms before, 300 ms after), parameters fixed before
+  scoring; clips went from 3.8-6.0 s to 1.0-1.5 s. `make_prompt.py` writes `prompt.txt` as whisper's
+  `initial_prompt`: Evie has no fixed allow-list (`gate.derive_allowed_apps` allows any running or installed app
+  the user names), so the apps are the 47 built-in apps in `/System/Applications` plus Finder; Utilities and
+  third-party apps are left out to fit whisper.cpp's prompt cap (224 tokens, keeps only the last tokens). Then one
+  verb per fast-path action and the key and media-key names: 205 tokens, counted against the model's own vocab. No
+  test-phrase word was added by hand ("save", "cancel", "picture", "see you", "lunch" are not in it). One run per
+  configuration; neither the prompt nor the trim was changed after seeing results.
+
+  | Clips, prompt | Model / backend | Compact exact | Word acc. | Median / p90 / max | Peak RSS | Bar |
+  |---|---|---|---|---|---|---|
+  | trimmed + prompt | **small, Metal** | **9/10** | 92.3% | **813** / 852 / 1,122 ms | 529 MB* | **PASS** |
+  | trimmed + prompt | small, CPU | 9/10 | 92.3% | 2,013 / 2,073 / 2,146 ms | 947 MB | fail (latency) |
+  | trimmed + prompt | base, Metal | 8/10 | 84.6% | 241 / 303 / 344 ms | 335 MB* | fail (accuracy) |
+  | trimmed + prompt | base, CPU | 8/10 | 84.6% | 654 / 672 / 719 ms | 576 MB | fail (accuracy) |
+  | trimmed only | small, Metal / CPU | 7/10 | 69.2% | 703 / 1,876 ms median | 715 / 818 MB | fail |
+  | trimmed only | base, Metal / CPU | 6/10 | 57.7% | 200 / 560 ms median | 395 / 397 MB | fail |
+
+  \* Metal buffers are not fully counted in RSS; the CPU figures are the upper bound to plan with.
+- **What fixed what:** the prompt, not the trim. Trimming alone left accuracy unchanged or lower; the prompt fixed
+  "press enter" (was "present") and "open TextEdit" in every configuration, and "don't save" for small.
+- **Still wrong everywhere:** dictation. "type see you at lunch" -> "Type C U at lunch" (small), "Type, C, U, at
+  lunch" (base). The prompt cannot help free text, so ruling #20 (3), read back / confirm before `type`, stands.
+  base also still hears "don't save" as "don't see you".
+- **Status:** small on Metal with trim + prompt **meets the owner's bar on this spike set**: one speaker, one take
+  per phrase, ten phrases, and the same clips the trim and prompt were introduced on (not a held-out set). Latency
+  is transcription only; it excludes model load (~1 s, paid once if the model stays loaded) and recording. One clip
+  (1,122 ms) was above 1 s. Not wired into Evie; Evie's speech input is still NOT BUILT.
+- **Open:** confirm on a fresh recording set (new takes, more phrases, including dictation) before choosing the
+  model for December; the prompt's app list must be regenerated from the machine it runs on.
