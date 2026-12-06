@@ -448,3 +448,22 @@ which code and tests it changed. Tests are changed only by a ruling here, never 
   row will name its code.
 - **Tests:** `tests/test_freeze_retest_fixes.py` section 26 (the 1078 shape through the router; code-only storage;
   the validator; the migration).
+
+### 27. The browser loop joins a bare final command verb with the next final transcript
+
+- **Live finding (owner):** Chrome's SpeechRecognition finalizes "click" on its own and drops or splits the number,
+  so "click 1" reached Evie as a bare "click" and was asked `UNRESOLVED_REFERENCE`.
+- **Ruling:** in the voice automation loop, a final transcript that is ONLY a command verb (`click`, `press`,
+  `type`, `open`, `switch to`; case and trailing punctuation ignored) is held for up to **1.5 s** and joined with
+  the next final transcript before sending ("click" + "1" -> "click 1"). If nothing follows within 1.5 s, the verb
+  is sent as spoken (so the backend still asks). A newer bare verb replaces a held one; a next final that already
+  starts with the held verb is sent alone (no "click click 1"); Stop drops a held verb so it is never sent later.
+  Every other transcript is sent immediately and unchanged. Interim results still never execute.
+- **Code:** `ui/command_merge.js` (pure; timer injected), loaded before `ui/app.js`; one merger per voice session.
+  The UI is served from the repo by `main.py` and is not in the signed bundle: the change takes effect on page
+  reload.
+- **Tests:** `tests/test_command_merge.py` runs the module under Node with a fake clock (17 tests; disabling the
+  merge fails 12).
+- **Limits:** only the five verbs above; a number that Chrome drops entirely (never delivered as a final) cannot be
+  recovered by this, and the held verb is then sent alone after 1.5 s. Superseded when push-to-talk + whisper
+  replaces the browser loop (rulings 20-22), where release ends the utterance.

@@ -706,6 +706,7 @@ function toggleVoiceListening() {
 let currentAutomationSessionId = null;
 let lastExecutedResultKey = null;
 let commandInFlight = false;
+let automationMerger = null;   // DECISIONS.md #27: joins a bare final "click" with the next final transcript
 
 async function toggleVoiceAutomation() {
   const btn = document.getElementById('automationBtn');
@@ -765,6 +766,9 @@ async function toggleVoiceAutomation() {
   currentAutomationSessionId = newSessionId;
   lastExecutedResultKey = null;
   commandInFlight = false;
+  if (automationMerger) automationMerger.cancel();
+  automationMerger = window.EvieCommandMerge.createCommandMerger(
+    (text) => executeVoiceAutomationCommand(text, newSessionId));
 
   window.voiceAdapter.continuous = true;
   window.voiceAdapter.interimResults = true;
@@ -796,7 +800,7 @@ async function toggleVoiceAutomation() {
       if (lastExecutedResultKey === resultKey) return;
       lastExecutedResultKey = resultKey;
 
-      await executeVoiceAutomationCommand(transcript, activeSessionId);
+      if (automationMerger) automationMerger.push(transcript);
     },
     (err) => {
       if (currentAutomationSessionId) {
@@ -826,6 +830,10 @@ async function stopVoiceAutomation() {
   currentAutomationSessionId = null;
   lastExecutedResultKey = null;
   commandInFlight = false;
+  if (automationMerger) {
+    automationMerger.cancel();   // a held verb is never sent after Stop
+    automationMerger = null;
+  }
 
   hideTranscriptPill();
 
