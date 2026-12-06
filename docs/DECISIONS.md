@@ -378,3 +378,20 @@ which code and tests it changed. Tests are changed only by a ruling here, never 
   mic, 20 command takes). Spike only, not wired into Evie; Evie's speech input is still NOT BUILT.
 - **Follow-ups for wiring:** a decode timeout (one decode took 3.7 s); reject bracketed non-speech outputs like
   "(microphone static)" as no-command; treat a repeated verb ("quit ... quit") as unparsed rather than acting on it.
+
+## 2026-12-06: Week 1 task 5 (freeze retest)
+
+### 23. Freeze retest passed live: no hang over 55 back-to-back voice commands
+
+- **Scenario:** the October "voice session freeze" (PRD risk table; original repro in `verify_bottleneck_fixes.py`
+  test 2: "go to the next line" then "new line" back to back). The PRD week 1 gate is "no hang over 20 back-to-back
+  commands; if it fails, fix the listening loop first".
+- **Runtime:** the signed `~/Applications/Evie.app` (built at `4d704f4`; all 89 bundled Python files byte-identical
+  to HEAD, `codesign --verify --strict` valid) launched with `open`, `main.py`, and the Chrome page's continuous
+  SpeechRecognition loop. Script included the October repro, spoken questions and refusals (TTS pauses),
+  a cold app launch, a 60 s idle check, and an overlap check.
+- **Result (owner's live run):** **55 commands from 05:04 to 05:14, no gap over 37 s between responses, 0
+  exceptions; audit rows `computer_control_steps` 1006-1083.** PASS: the gate needed 20.
+- **Status:** the freeze fix is LIVE-VALIDATED for the current browser listening loop. It does not cover the
+  whisper loop (spike only, rulings 20-22), which must be retested once wired in. Action outcomes within the run
+  (misses, blocks) are a separate matter (task 6), not part of this gate.
