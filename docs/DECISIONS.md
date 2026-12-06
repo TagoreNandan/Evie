@@ -275,3 +275,38 @@ which code and tests it changed. Tests are changed only by a ruling here, never 
   applying, cause not identified). Until it is explained, the helper re-checks its permissions before every session,
   never assumes a grant from an earlier check, and reports a missing grant to the user instead of acting.
 - **Status:** LIVE-VALIDATED on the owner's Mac for the spike only; not yet built into Evie's helper (week 2).
+
+## 2026-12-06: Week 1 task 9 (whisper STT spike)
+
+### 20. whisper.cpp base vs small on the owner's voice: neither is good enough as-is; endpointing failed
+
+- **Setup:** `spikes/stt/`. `pywhispercpp==1.5.1`, `webrtcvad-wheels==2.0.14.post1`, `sounddevice==0.5.6`;
+  multilingual `ggml-base.bin` / `ggml-small.bin` only (SHA-256 checked against Hugging Face), loaded by file path.
+  Each model runs in a fresh child process that refuses every non-Unix socket and DNS lookup. M1, 8 GB, macOS 26.2,
+  4 threads, language forced to `en`, greedy. Ten fixed commands recorded once by the owner on the built-in mic
+  (`record.py`); measured by Claude with `measure.py` on those clips. Latency = transcription only, after one warm-up.
+  Word accuracy is strict (1 - word edit distance); "compact exact" ignores spaces and punctuation.
+
+  | Model / backend | Word acc. | Exact | Compact exact | Median / p90 / max latency | Peak RSS | Load |
+  |---|---|---|---|---|---|---|
+  | base, Metal | 61.5% (16/26) | 5/10 | 6/10 | 264 / 411 / 897 ms | 324 MB | 381 ms |
+  | small, Metal | 69.2% (18/26) | 6/10 | 7/10 | 758 / 955 / 1,177 ms | 324 MB | 1,087 ms |
+  | base, CPU | 61.5% (16/26) | 5/10 | 6/10 | 577 / 633 / 681 ms | 396 MB | 288 ms |
+  | small, CPU | 76.9% (20/26) | 7/10 | 8/10 | 1,841 / 2,022 / 2,434 ms | 846 MB | 749 ms |
+
+- **Errors that matter for commands:** "press enter" -> "present" (all four runs); "type see you at lunch" ->
+  "C" / "C U" (all four: dictated text is mis-heard, which is a safety issue for `type`); "don't save" ->
+  "don't see you" (base both backends, small on Metal; small on CPU got it right); "open TextEdit" ->
+  "Text Editor" (base) / "Texted it" (small). "photobooth" for "Photo Booth" is only a scoring artifact.
+- **Peak RAM caveat:** with Metal, model buffers are not fully counted in RSS (small and base both read 324 MB), so
+  the CPU figures (396 / 846 MB) are the upper bound to plan with. Python baseline is ~52 MB of each figure.
+- **Endpointing failed:** webrtcvad (modes 2 and 3) marked ~97% of frames as speech, including room noise after the
+  phrase, so clips are 3.8-6.0 s for ~1 s phrases (clip 3 hit the 6 s cap). VAD end-of-speech cannot be trusted on
+  this mic as-is.
+- **Status:** measured on real recordings for the spike only; not wired into Evie. One take per phrase, one speaker,
+  ten phrases: too small to pick a model on accuracy alone.
+- **Proposed next steps (owner to rule):** (1) push-to-talk release ends the utterance; VAD only trims, never decides
+  the end; (2) re-test both models with a command-vocabulary `initial_prompt` (verbs, key names, allow-listed app
+  names) and with the clips trimmed; (3) `type` dictation reads back / confirms before typing until accuracy is
+  measured on more takes; (4) model choice deferred until (2): base on Metal fits the latency budget, small on CPU
+  was the most accurate but ~1.8 s.
