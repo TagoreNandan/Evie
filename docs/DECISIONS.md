@@ -345,3 +345,36 @@ which code and tests it changed. Tests are changed only by a ruling here, never 
   (1,122 ms) was above 1 s. Not wired into Evie; Evie's speech input is still NOT BUILT.
 - **Open:** confirm on a fresh recording set (new takes, more phrases, including dictation) before choosing the
   model for December; the prompt's app list must be regenerated from the machine it runs on.
+
+### 22. Held-out check of the frozen ruling #21 config: commands pass at exactly the bar; dictation 2/6
+
+- **Frozen config:** `spikes/stt/frozen.json` pins whisper small (SHA-256), Metal, 4 threads, `en`, `prompt.txt`
+  (SHA-256, unchanged since `6a4e12e`), the trim parameters and the bar. `measure.py --frozen` refuses to run on any
+  drift (checked: a 1 dB trim change exits with `frozen config drifted: ['trim']`) and, on the ruling #20 clips,
+  reproduced ruling #21's ten hypotheses exactly.
+- **Held-out set:** `phrases2.json`, none used to build the trim or prompt. 10 commands x 2 takes, 3 dictation
+  phrases x 2 takes, recorded by the owner after the freeze. Measured once with `measure.py --frozen --phrases
+  phrases2.json --takes 2 --clips out/clips_set2 --tag set2`; nothing was changed or re-run after scoring.
+- **Bar (owner):** >= 18/20 command takes exact ignoring spaces and punctuation, and command median < 1 s.
+  Dictation reported separately, not part of the bar.
+
+  | Part | Compact exact | Word acc. | Median / p90 / max latency |
+  |---|---|---|---|
+  | **Commands (bar)** | **18/20** | 88.1% (37/42) | **852** / 930 / 3,699 ms |
+  | Dictation | 2/6 | 76.7% (23/30) | 918 / 963 / 1,023 ms |
+
+  Peak RSS 412 MB with Metal (undercounts Metal buffers; ruling #21's CPU figure, 947 MB, stays the planning bound).
+  Model load 594 ms.
+- **Result: PASS, with no margin.** One more miss would fail it.
+- **The two command misses were hallucinations, not near-misses:**
+  - "switch to Safari" take 1 -> "(microphone static)". That raw clip peaked at 839/32767 (the other takes
+    ~3,000-4,600), so it was a weak capture, but the frozen pipeline produced a non-speech tag rather than nothing.
+  - "quit Notes" take 2 -> "Quit, note, quit." with a 3,699 ms decode (a repetition loop; the other takes are
+    0.8-1.3 s).
+- **Dictation is not safe to type without readback:** "call mom tonight" -> "call one, two, one, eight";
+  "the meeting moved to friday" -> "the meeting mode to Friday" (both takes); "thanks for the update" -> "thanks
+  for the beauty". Ruling #20 (3), read back and confirm before `type`, is confirmed as required.
+- **Status:** whisper small on Metal with trim + prompt meets the owner's bar on a held-out set (one speaker, built-in
+  mic, 20 command takes). Spike only, not wired into Evie; Evie's speech input is still NOT BUILT.
+- **Follow-ups for wiring:** a decode timeout (one decode took 3.7 s); reject bracketed non-speech outputs like
+  "(microphone static)" as no-command; treat a repeated verb ("quit ... quit") as unparsed rather than acting on it.

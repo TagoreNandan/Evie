@@ -3,22 +3,24 @@ Record the 10 spike phrases from the default microphone, trimmed by webrtcvad.
 
     cd ~/Desktop/Evie && python3 spikes/stt/record.py            # all 10
     cd ~/Desktop/Evie && python3 spikes/stt/record.py 4          # redo phrase 4 only
+    cd ~/Desktop/Evie && python3 spikes/stt/record.py --phrases phrases2.json --takes 2 --out out/clips_set2
 
-For each phrase: press Enter, say it once, stop talking. Recording starts at the first speech (with 300 ms pre-roll
-so the first syllable is kept) and stops after 800 ms of silence. Writes spikes/stt/out/clips/NN.wav (16 kHz mono,
-local only, gitignored). Prints durations only. First run asks for Microphone access for your terminal app.
+For each phrase: press Enter, say it once, stop talking (with --takes 2, each phrase twice in a row). Recording
+starts at the first speech (with 300 ms pre-roll so the first syllable is kept) and stops after 800 ms of silence.
+Writes <out>/NN.wav, or NN-tK.wav with --takes (16 kHz mono, local only, gitignored). Prints durations only. First run
+asks for Microphone access for your terminal app.
 """
+import argparse
 import collections
 import os
 import queue
-import sys
 
 import numpy as np
 import sounddevice as sd
 import soundfile as sf
 import webrtcvad
 
-from common import CLIPS_DIR, SAMPLE_RATE, phrases
+from common import CLIPS_DIR, HERE, SAMPLE_RATE, clip_name, phrases
 
 FRAME_MS = 30
 FRAME = SAMPLE_RATE * FRAME_MS // 1000
@@ -62,14 +64,22 @@ def record_one() -> np.ndarray | None:
 
 
 def main() -> None:
-    items = list(enumerate(phrases(), 1))
-    if len(sys.argv) > 1:
-        items = [items[int(sys.argv[1]) - 1]]
-    os.makedirs(CLIPS_DIR, exist_ok=True)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("only", nargs="?", type=int, help="record just this phrase number (all its takes)")
+    parser.add_argument("--phrases", default="phrases.json")
+    parser.add_argument("--takes", type=int, default=1)
+    parser.add_argument("--out", default=CLIPS_DIR, help="clip directory (relative paths are under spikes/stt)")
+    args = parser.parse_args()
+    out_dir = os.path.join(HERE, args.out)
+    items = list(enumerate(phrases(args.phrases), 1))
+    if args.only:
+        items = [items[args.only - 1]]
+    os.makedirs(out_dir, exist_ok=True)
     print(f"input device: {sd.query_devices(kind='input')['name']}")
-    for n, phrase in items:
+    for (n, (phrase, kind)), take in ((item, t) for item in items for t in range(1, args.takes + 1)):
+        label = f"{n:02}" + (f" take {take}/{args.takes}" if args.takes > 1 else "")
         while True:
-            input(f"\n[{n:02}] Press Enter, then say:  {phrase}")
+            input(f"\n[{label}] ({kind}) Press Enter, then say:  {phrase}")
             audio = record_one()
             if audio is None:
                 print("     no speech heard in 8 s; try again")
@@ -78,9 +88,9 @@ def main() -> None:
             print(f"     captured {len(audio) * 1000 // SAMPLE_RATE} ms, peak {peak}/32767"
                   + ("  (quiet: move closer?)" if peak < 3000 else ""))
             if input("     Enter = keep, r = redo: ").strip().lower() != "r":
-                sf.write(os.path.join(CLIPS_DIR, f"{n:02}.wav"), audio, SAMPLE_RATE, subtype="PCM_16")
+                sf.write(os.path.join(out_dir, clip_name(n, take, args.takes)), audio, SAMPLE_RATE, subtype="PCM_16")
                 break
-    print(f"\nsaved to {CLIPS_DIR}")
+    print(f"\nsaved to {out_dir}")
 
 
 if __name__ == "__main__":

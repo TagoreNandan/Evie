@@ -1,0 +1,12 @@
+{
+  "ruling": 21,
+  "model": "small",
+  "model_sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+  "use_gpu": true,
+  "n_threads": 4,
+  "language": "en",
+  "prompt_file": "prompt.txt",
+  "prompt_sha256": "5195707fb05fbc1620246f30d058bbcaa5e57d1413fe2b846661c7d162022e29",
+  "trim": {"frame_ms": 30, "floor_percentile": 10, "above_floor_db": 15.0, "pre_pad_ms": 200, "post_pad_ms": 300},
+  "bar": {"compact_exact_min": 0.9, "median_latency_ms_below": 1000}
+}

@@ -16,6 +16,7 @@ import soundfile as sf
 from common import CLIPS_DIR, OUT_DIR, SAMPLE_RATE
 
 FRAME = SAMPLE_RATE * 30 // 1000
+FLOOR_PERCENTILE = 10
 ABOVE_FLOOR_DB = 15.0
 PRE_PAD, POST_PAD = SAMPLE_RATE * 200 // 1000, SAMPLE_RATE * 300 // 1000
 
@@ -24,7 +25,7 @@ def trim_to_speech(audio: np.ndarray) -> np.ndarray:
     n = len(audio) // FRAME
     frames = audio[: n * FRAME].astype(np.float64).reshape(n, FRAME)
     db = 10 * np.log10(np.mean(frames**2, axis=1) + 1e-9)
-    speech = np.flatnonzero(db >= np.percentile(db, 10) + ABOVE_FLOOR_DB)
+    speech = np.flatnonzero(db >= np.percentile(db, FLOOR_PERCENTILE) + ABOVE_FLOOR_DB)
     if len(speech) == 0:
         return audio
     start = max(0, speech[0] * FRAME - PRE_PAD)

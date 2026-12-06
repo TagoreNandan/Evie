@@ -1,0 +1,20 @@
+{
+  "note": "Held-out set for ruling 22: none of these phrases were used to build trim.py or prompt.txt.",
+  "command": [
+    "switch to Safari",
+    "open Calculator",
+    "quit Notes",
+    "click save",
+    "press escape",
+    "press tab",
+    "scroll up",
+    "close window",
+    "select all",
+    "volume down"
+  ],
+  "dictation": [
+    "type call mom tonight",
+    "type the meeting moved to friday",
+    "type thanks for the update"
+  ]
+}

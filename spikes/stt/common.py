@@ -12,9 +12,17 @@ SAMPLE_RATE = 16000
 MODELS = {"base": "ggml-base.bin", "small": "ggml-small.bin"}  # multilingual only, never .en (TRD 14.2)
 
 
-def phrases() -> list[str]:
-    with open(os.path.join(HERE, "phrases.json"), encoding="utf-8") as f:
-        return json.load(f)
+def phrases(path: str = "phrases.json") -> list[tuple[str, str]]:
+    """[(text, kind)]: phrases.json is a plain list of commands; phrases2.json has "command" and "dictation" lists."""
+    with open(os.path.join(HERE, path), encoding="utf-8") as f:
+        data = json.load(f)
+    if isinstance(data, list):
+        return [(text, "command") for text in data]
+    return [(text, kind) for kind in ("command", "dictation") for text in data.get(kind, [])]
+
+
+def clip_name(n: int, take: int, takes: int) -> str:
+    return f"{n:02}.wav" if takes == 1 else f"{n:02}-t{take}.wav"
 
 
 class NetworkBlocked(RuntimeError):
