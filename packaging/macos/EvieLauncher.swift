@@ -80,6 +80,10 @@ child.environment = [
     "HOME": NSHomeDirectory(),
     "LANG": "en_US.UTF-8",
 ]
+// DECISIONS.md #28: the one inherited variable, owner-approved opt-in transcript debugging, passed only when exactly "1".
+if ProcessInfo.processInfo.environment["EVIE_DEBUG_TRANSCRIPTS"] == "1" {
+    child.environment?["EVIE_DEBUG_TRANSCRIPTS"] = "1"
+}
 
 // Propagate termination to the child, then exit with its status.
 var signalSources: [DispatchSourceSignal] = []

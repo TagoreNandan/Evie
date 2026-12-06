@@ -111,3 +111,10 @@ def test_default_path_is_outside_the_repo():
 def test_the_debug_log_is_gitignored():
     out = subprocess.run(["git", "check-ignore", "-q", "debug_transcripts.log"], cwd=ROOT)
     assert out.returncode == 0
+
+
+def test_the_signed_launcher_passes_only_this_flag_and_only_as_1():
+    src = (ROOT / "packaging/macos/EvieLauncher.swift").read_text(encoding="utf-8")
+    assert src.count('ProcessInfo.processInfo.environment[') == 1
+    assert 'ProcessInfo.processInfo.environment["EVIE_DEBUG_TRANSCRIPTS"] == "1"' in src
+    assert 'child.environment?["EVIE_DEBUG_TRANSCRIPTS"] = "1"' in src

@@ -487,3 +487,7 @@ which code and tests it changed. Tests are changed only by a ruling here, never 
 - **Tests:** `tests/test_debug_transcripts.py` (off by default writes nothing; only `1` enables; 0600; finals only;
   click comparison recorded; result record holds codes, not text; path outside the repo and gitignored).
 - **Noted:** `choose()` evaluates the fast path twice for one utterance, so a `click_target` line can appear twice.
+- **Launcher:** the signed launcher builds the service's environment explicitly (nothing inherited), so it now
+  passes exactly one inherited variable, `EVIE_DEBUG_TRANSCRIPTS`, and only when its value is exactly `1`
+  (`packaging/macos/EvieLauncher.swift`; test in `tests/test_debug_transcripts.py`). Start the service with
+  `open --env EVIE_DEBUG_TRANSCRIPTS=1 ...`.
