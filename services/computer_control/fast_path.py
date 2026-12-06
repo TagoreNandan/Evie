@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 from pydantic import Field
 
+from services import debug_transcripts
 from services.computer_control.actions import target_class_validated
 from services.computer_control.chooser import AppRef, ChooserInput
 from services.computer_control.models import (
@@ -453,6 +454,7 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = (),
     if m:
         rest = _app_name(m.group("rest"))
         if not rest or (not _BARE_NUMBER.match(m.group("rest")) and all(w in PRONOUNS for w in rest.split())):
+            debug_transcripts.record("click_target", said=m.group("rest").strip(), compared=None)
             return _ask("click", "UNRESOLVED_REFERENCE", "What should I click?")
         if m.group("verb").lower().startswith("double"):
             return _blocked("click", "DOUBLE_CLICK_NOT_ENABLED")
@@ -461,6 +463,8 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = (),
         wanted = (spoken(label) or "").replace(" ", "")
         named = [t for t in ci.targets if wanted and (control_name(t) or "").replace(" ", "") == wanted]
         hits = [t for t in _targets_for(ci, Op.CLICK_ELEMENT) if t in named]
+        debug_transcripts.record("click_target", said=label, compared=wanted,     # opt-in (DECISIONS.md #28)
+                                 label_matches=len(named), actionable_matches=len(hits))
         if not hits and any(t.enabled is False for t in named):
             return _blocked("click", "CONTROL_DISABLED")
         return _unique_target("click", ci, Op.CLICK_ELEMENT, hits, "CONTROL_NOT_FOUND",

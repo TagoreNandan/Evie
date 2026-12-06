@@ -98,6 +98,10 @@ def fast_test_boundary(request, monkeypatch, tmp_path):
     monkeypatch.setenv("EVIE_SPEAKER_MODEL_DIR", str(tmp_path / "evie_speaker" / "no_model"))
     # --- Worker crash log (never the repo, never the real ~/.evie) ---
     monkeypatch.setenv("EVIE_WORKER_CRASH_LOG", str(tmp_path / "evie_worker" / "worker_crash.log"))
+    # --- Opt-in transcript debugging: off for every test unless a test turns it on (DECISIONS.md #28) ---
+    import services.debug_transcripts as debug_transcripts
+    monkeypatch.delenv(debug_transcripts.ENV, raising=False)
+    monkeypatch.setattr(debug_transcripts, "PATH", str(tmp_path / "evie_debug" / "debug_transcripts.log"))
 
     try:
         yield attempts  # a test may inspect (and clear) deliberate, expected attempts

@@ -638,6 +638,9 @@ def voice_transcript_stream_endpoint(req: VoiceStreamTranscriptRequest):
     if text:
         now = time.time()
         is_final = bool(req.is_final)
+        if is_final:
+            from services import debug_transcripts
+            debug_transcripts.record("heard", text=text)          # opt-in only (DECISIONS.md #28)
         if is_final or (now - _last_transcript_update > 0.3):
             _last_transcript_update = now
             try:
@@ -757,6 +760,8 @@ def voice_automation_endpoint(req: VoiceAutomationRequest):
         return {"status": "ERROR", "reply": "I didn't catch a command."}
 
     session_ended = {"status": "SESSION_ENDED", "reply": "Voice automation stopped. Please start it again."}
+    from services import debug_transcripts
+    debug_transcripts.record("sent", command=transcript)          # opt-in only (DECISIONS.md #28)
     try:
         res = client.command(session_id, transcript, allow_autostart=False)
     except CommandTimeoutError:

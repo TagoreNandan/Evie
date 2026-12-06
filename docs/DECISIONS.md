@@ -467,3 +467,23 @@ which code and tests it changed. Tests are changed only by a ruling here, never 
 - **Limits:** only the five verbs above; a number that Chrome drops entirely (never delivered as a final) cannot be
   recovered by this, and the held verb is then sent alone after 1.5 s. Superseded when push-to-talk + whisper
   replaces the browser loop (rulings 20-22), where release ends the utterance.
+
+### 28. Opt-in transcript debugging for the click root-cause check (owner-approved exception to hard rule 6)
+
+- **Ruling (owner):** an opt-in flag, `EVIE_DEBUG_TRANSCRIPTS=1`, **off by default**, writes one JSON line per stage
+  to `~/.evie/debug_transcripts.log` (mode 0600, outside the repo, `*.log` is gitignored, never committed):
+  - `heard` (`main.py` /voice/transcript): each raw FINAL browser transcript (interims are not written);
+  - `sent` (`main.py` /voice/automation): the command the page sent after the ruling #27 merge;
+  - `normalized` (router, in the signed service): the command received, its normalized form, the fast-path rule;
+  - `click_target` (fast path): what followed the verb and the spacing-free form compared with control names,
+    with label and actionable match counts;
+  - `result` (router): status, final state and reason CODES only.
+- **Only the exact value `1` turns it on** (`0`, `true`, empty do not). With the flag off nothing is written
+  anywhere and every other log stays codes-only. The test boundary always clears the flag and redirects the path.
+- **Scope:** the click root-cause check only. Turn it off and delete the file after the check; it is not a
+  runtime feature and must not be on in benchmark runs or demos.
+- **Code:** `services/debug_transcripts.py`; call sites in `main.py`, `services/computer_control_router.py`,
+  `services/computer_control/fast_path.py`.
+- **Tests:** `tests/test_debug_transcripts.py` (off by default writes nothing; only `1` enables; 0600; finals only;
+  click comparison recorded; result record holds codes, not text; path outside the repo and gitignored).
+- **Noted:** `choose()` evaluates the fast path twice for one utterance, so a `click_target` line can appear twice.

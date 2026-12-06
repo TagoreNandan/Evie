@@ -28,6 +28,8 @@ from services.computer_control.gate import derive_allowed_apps
 from services.computer_control.models import ActionStatus, Op, normalize_voice_transcript
 from services.computer_control.orchestrator import Orchestrator
 from services.computer_control.session import ActiveSessionSlot, ComputerControlSession, SessionConflict
+from services import debug_transcripts
+from services.event_log import reason_code
 from services.shortcuts import match_shortcut, try_handle_shortcut
 
 FINDER = "com.apple.finder"
@@ -278,6 +280,13 @@ class ComputerControlRuntime:
             for cmd in sub_commands:
                 res = self._run_single_command(cmd, started=time.monotonic())
                 results.append(res)
+                if isinstance(res, dict):                       # opt-in only (DECISIONS.md #28): codes, no text
+                    debug_transcripts.record(
+                        "result", status=res.get("status"), final_state=res.get("final_state"),
+                        stop_reason=reason_code(res.get("stop_reason")) if res.get("stop_reason") else None,
+                        ask_reason=reason_code(res.get("ask_reason")) if res.get("ask_reason") else None,
+                        actions=[f"{a.get('op')}:{a.get('status')}:{a.get('verification')}"
+                                 for a in res.get("actions") or [] if isinstance(a, dict)])
         finally:
             self.reset_session()
 
@@ -332,6 +341,8 @@ class ComputerControlRuntime:
             except Exception:
                 installed = []
         fp = classify(cmd_text, installed_apps=installed)
+        debug_transcripts.record("normalized", received=utterance, normalized=cmd_text,   # opt-in (DECISIONS.md #28)
+                                 rule=fp.rule if fp is not None else None)
         if fp is None:
             m_interaction = re.match(r"^\s*(?:click|select|press|tap)\s+(?:on\s+)?(?P<target>.+)$", cmd_text, re.I)
             if m_interaction and m_interaction.group("target"):
