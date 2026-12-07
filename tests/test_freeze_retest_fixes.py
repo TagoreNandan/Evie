@@ -37,8 +37,8 @@ def _pick(utterance, targets=KEYPAD):
     ("click two", 1), ("press 2", 1), ("click seven", 2),
 ])
 def test_a_bare_number_clicks_that_digit(utterance, index):
-    d = _pick(utterance)
-    assert isinstance(d, ValidatedAction) and (d.op, d.target_index) == (Op.CLICK_ELEMENT, index)
+    d = _pick(utterance)                          # #24 finds the digit; #50 proposes it instead of clicking at once
+    assert isinstance(d, AskDecision) and d.reason == "CONFIRM_TARGET" and d.candidates == (index,)
 
 
 @pytest.mark.parametrize("utterance", ["click that one", "click the one", "click this one", "click it", "click"])

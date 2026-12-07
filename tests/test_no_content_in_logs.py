@@ -116,7 +116,7 @@ def test_socket_command_handler_logs_no_transcript(captured, monkeypatch):
         {"status": "SESSION_ENDED", "final_state": "CLARIFICATION_NEEDED",
          "stop_reason": f"CONTROL_NOT_FOUND: no control labelled {SCREEN_TOKEN}"},
     ])
-    monkeypatch.setattr("services.computer_control_router.handle", lambda transcript: next(outcomes))
+    monkeypatch.setattr("services.computer_control_router.handle", lambda transcript, source="ipc": next(outcomes))
 
     svc = V.VoiceAutomationService(db_path=":memory:")
     svc.start_runtime = lambda: None

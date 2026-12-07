@@ -91,7 +91,7 @@ def test_voice_automation_service_lifecycle(mock_keyring, monkeypatch):
     # Mock computer_control_router.handle
     monkeypatch.setattr(
         "services.computer_control_router.handle",
-        lambda transcript: {"status": "SESSION_ENDED", "final_state": "DONE_VERIFIED"}
+        lambda transcript, source="ipc": {"status": "SESSION_ENDED", "final_state": "DONE_VERIFIED"}
     )
 
     auth = True

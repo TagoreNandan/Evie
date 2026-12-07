@@ -258,7 +258,7 @@ class VoiceAutomationService:
 
             target_b = getattr(self.runtime, "target_bundle_id", None) if self.runtime else None
             logger.info("VoiceAutomationService processing command (target_bundle_id=%r)", target_b)
-            summary = computer_control_router.handle(transcript)
+            summary = computer_control_router.handle(transcript, source=source)   # "ptt" may confirm (#50)
 
             status = summary.get("status")
             final_state = summary.get("final_state")
@@ -275,7 +275,8 @@ class VoiceAutomationService:
                         break
 
             if final_state in ("ASKING", "CLARIFICATION_NEEDED") or is_unresolved:
-                ask_reason = computer_control_router.question_for(ask_code or summary.get("ask_reason"))
+                ask_reason = summary.get("confirm_question") or \
+                    computer_control_router.question_for(ask_code or summary.get("ask_reason"))
                 outcome_status = "CLARIFICATION_NEEDED" if (final_state == "CLARIFICATION_NEEDED" or is_unresolved) else "ASKING"
                 emit_event("CLARIFICATION_NEEDED", f"Clarification requested: {reason_code(ask_code or summary.get('ask_reason'))}", request_id=request_id, session_id=session_id)
                 try:

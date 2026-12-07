@@ -73,9 +73,8 @@ def test_4_production_chooser_fresh_7():
 
     outcome = choose("fresh 7", obs)
     assert outcome.stop is False
-    assert isinstance(outcome.decision, ValidatedAction)
-    assert outcome.decision.target_index == 0
-    assert outcome.decision.op in (Op.PRESS, Op.CLICK_ELEMENT)
+    # DECISIONS.md #50: a number click proposes that control ("Did you mean 7?") instead of acting
+    assert outcome.decision.reason == "CONFIRM_TARGET" and outcome.decision.candidates == (0,)
 
 
 # --- 5. Existing: "click 7" -> PRESS/CLICK on target 7 ---
@@ -86,8 +85,7 @@ def test_5_existing_click_7():
 
     outcome = choose("click 7", obs)
     assert outcome.stop is False
-    assert isinstance(outcome.decision, ValidatedAction)
-    assert outcome.decision.target_index == 0
+    assert outcome.decision.reason == "CONFIRM_TARGET" and outcome.decision.candidates == (0,)   # #50
 
 
 # --- 6. Existing: "press 7" -> PRESS on target 7 ---
@@ -98,8 +96,7 @@ def test_6_existing_press_7():
 
     outcome = choose("press 7", obs)
     assert outcome.stop is False
-    assert isinstance(outcome.decision, ValidatedAction)
-    assert outcome.decision.target_index == 0
+    assert outcome.decision.reason == "CONFIRM_TARGET" and outcome.decision.candidates == (0,)   # #50
 
 
 # --- 7–11. TTS / STT Lifecycle JS & State Recovery Invariants ---

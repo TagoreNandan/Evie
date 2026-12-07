@@ -229,7 +229,7 @@ def test_14_existing_fastpath_behavior_preserved():
 
     outcome = choose("click 5", obs)
     assert outcome.source == "fast_path"
-    assert isinstance(outcome.decision, ValidatedAction)
+    assert outcome.decision.reason == "CONFIRM_TARGET" and outcome.decision.candidates == (0,)   # #50: numbers propose
 
 
 # --- 15. Existing Safety Gate behavior preserved ---

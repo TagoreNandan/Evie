@@ -457,7 +457,10 @@ def _calc_obs():
 def test_unlabelled_controls_are_named_by_their_identifier(utterance, identifier):
     obs = _calc_obs()
     d = choose(utterance, obs).decision
-    assert isinstance(d, ValidatedAction) and obs.targets[d.target_index].identifier == identifier
+    if identifier == "Seven":                     # DECISIONS.md #50: a number proposes the control instead of acting
+        assert d.reason == "CONFIRM_TARGET" and obs.targets[d.candidates[0]].identifier == identifier
+    else:
+        assert isinstance(d, ValidatedAction) and obs.targets[d.target_index].identifier == identifier
 
 
 def test_identifier_named_destructive_control_is_blocked_by_the_gate():

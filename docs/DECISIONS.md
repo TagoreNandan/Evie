@@ -679,7 +679,7 @@ old `main.py` is not recoverable. That run does not count toward #29-#32.
   the key.", "Close the window."), plausibly the cause, not proven. **On these clips v2 does not meet the bar.**
 - The #45 held-out set has not been used for anything, so it stays valid for v2 or for a v3 if the owner rules one.
 
-### 43. "to" after click is the digit 2, only when nothing is named "to" and a 2/two control exists
+### 43. "to" after click is the digit 2, only when nothing is named "to" and a 2/two control exists — now a proposal (#50)
 
 - In the click grammar only: when the compared name is exactly `to`, no control's name is `to`, and a control's name
   is `2` (label "2" or "two"), the click targets that control. "too", "switch to", "click to the left" are untouched.
@@ -744,3 +744,53 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   timings copied from `service.out`) with transcripts reconstructed to match each audit outcome (the real ones are
   lost), checks the alignment attempt by attempt, that retries and the timeout count as misses, extras are
   separated, and that position-based pairing would have mis-scored it.
+
+### 49. Held-out set 3: FAIL (10-15/20), valid, median 920 ms; no further prompt tuning
+
+- **Run:** owner, prompt v1 (#47), push-to-talk hold, audit rows 1270-1308, `voice_command_log` +0 (VALID under #37).
+  28 engine attempts for 20 phrases (1 `STT_TIMEOUT`, 27 transcripts; 6 retries, 2 dialog clicks after the list).
+- **Score, first attempt per phrase (#22 strict measure; attempts aligned by content and order, with audit outcomes
+  breaking ties):** phrases 1-15: **10 correct**, misses 1 (timeout), 2 ("Click for."), 4 ("Click, fire."), 6 ("Just
+  click, six."), 13 ("Open TextEditor."). Phrases 16-20 have no surviving transcript (debug log deleted; the #45
+  scorer printed only attempts 2-20) and are bounded by their audit outcomes: 16 RIGHT_ARROW pressed; 17
+  `KEY_NOT_VALIDATED` x2 (counted correct if the transcript matched, per owner); 18 never reached observation (an
+  exact "go to Finder" would have, so almost certainly a miss); 19 TextEdit activation (`ALREADY_FRONTMOST`); 20
+  quit TextEdit (`APP_STILL_RUNNING`, save dialog). **Range 10-15/20 against >= 18: FAIL** in every case. Median
+  decode **920 ms** (passes).
+- **What failed:** number homophones ("four" -> "for" x3, "five" -> "fire"/"fine"), an extra word ("Just click,
+  six."), a first-phrase timeout, and "Open" written for "go to"/"switch to" (plausibly the v1 prompt's leading
+  "Open,"; not proven). #41 worked live ("Click, divide.", "Close, calculator." ran).
+- **Owner ruling: no further prompt tuning.** Number homophones are handled by propose-and-confirm (#50) instead.
+- **Known limit, not fixed (owner):** the #48 scorer aligns by word similarity, so it cannot see sound-alikes; a
+  sound-alike retry ties with the next phrase (e.g. "Click for." scores 0.50 against both "click four" and "click
+  add") and the tie advances. Run unchanged on set 3 it put the second "Click for." on phrase 3, "Click, fine." on
+  phrase 5 and "Open, text edit." on phrase 14; the #49 alignment above was corrected from the audit rows. Any future
+  scored run needs the same audit-row check where retries are sound-alikes.
+
+### 50. Propose-and-confirm (tier 3) for error-prone click targets: act only on a push-to-talk "yes"
+
+- **Owner ruling.** In the click grammar (`fast_path.click_proposal`), these never act; Evie asks "Did you mean X?",
+  where X is the control's own label, and the ask is audited (`CHOOSER_ASK:CONFIRM_TARGET`):
+  - a single number word or digit ("click four", "click 4") with exactly one actionable control of that number;
+  - a listed near-homophone, `for`->4, `to`->2, `fire`->5, `fine`->5, `ate`->8, when no control is named that word
+    and exactly one actionable control is that number (supersedes #43's direct click on "to");
+  - a name that matches no control while exactly one label is clearly closest (difflib >= 0.75, e.g. "multiple" ->
+    multiply, "clear" -> all clear); two equally close labels propose nothing (`CONTROL_NOT_FOUND`).
+  An exact non-number label ("add", "OK", "multiply") still acts at once, as before.
+- **Confirmation (router, `PendingClick`):** the next utterance decides. "yes" / "yeah" / "yep" / "yes please" said
+  with **push-to-talk** within **15 s** re-observes the app, finds exactly one actionable control with the proposed
+  name and role, and clicks it through the gate, the executor's verification and an audit row; otherwise
+  `CONFIRMED_TARGET_GONE`. A yes from the browser (`source` other than `ptt`) is refused
+  (`CONFIRM_REQUIRES_PUSH_TO_TALK`); "no" / "nope" / "no thanks" / "cancel" declines; a late yes is
+  `CONFIRMATION_EXPIRED`; any other utterance drops the proposal and runs normally. Nothing acts without the yes.
+- **Plumbing:** the service passes `source` ("ptt" from push-to-talk, #34) to `router.handle`, and speaks the
+  proposal's question instead of the generic one.
+- **One deliberate hardening exception:** the confirmed click's decision skips only hardening's "grammar ASK
+  outranks ACTION" precedence (the grammar ASK is the proposal being confirmed); it is still validated against the
+  fresh observation and then gated, verified and audited.
+- **Expectation changes:** tests that expected a number click to act at once now expect the proposal of the same
+  control (`test_freeze_retest_fixes` #24, `test_scored_run_fixes` #43, `test_computer_control_completion`,
+  `test_universal_fastpath_boundary_and_llm`, `test_universal_semantic_grounder`, `test_voice_stt_and_tts_recovery`);
+  four test fakes of `router.handle` take the new `source` argument.
+- **Tests:** `tests/test_propose_and_confirm.py` (45; removing the proposal fails 23; accepting a browser yes fails
+  1). **Status: IMPLEMENTED and TESTED; not run live** (owner: not yet).

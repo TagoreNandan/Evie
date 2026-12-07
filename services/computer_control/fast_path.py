@@ -29,6 +29,7 @@ Grammar (case-insensitive; evaluated in this order):
 import difflib
 import logging
 import re
+from dataclasses import dataclass
 from typing import Any, Dict, Literal, Optional, Sequence, Tuple, get_args
 
 logger = logging.getLogger(__name__)
@@ -311,6 +312,70 @@ _DIGIT_WORDS = {"0": "zero", "1": "one", "2": "two", "3": "three", "4": "four", 
 _BARE_NUMBER = re.compile(r"^\s*(?:on\s+)?(?:\d+|" + "|".join(_DIGIT_WORDS.values()) + r")[.!?]*\s*$", re.I)
 
 
+# --- DECISIONS.md #50: propose-and-confirm for error-prone click targets ---
+# A number is the most mis-heard click target (#39, #49), so a click on a single number word or digit, on a listed
+# near-homophone of one, or on a name that matches nothing while one label is close, never acts: Evie asks "Did you
+# mean X?" and only a "yes" said with push-to-talk clicks X (computer_control_router).
+NUMBER_TOKENS = frozenset(_DIGIT_WORDS) | frozenset(_DIGIT_WORDS.values())
+HOMOPHONES = {"for": "4", "to": "2", "fire": "5", "fine": "5", "ate": "8"}
+CLOSE_LABEL_CUTOFF = 0.75
+
+
+@dataclass(frozen=True)
+class ClickProposal:
+    index: int          # the target in THIS observation
+    name: str           # its spacing-free control name; the confirmed click must find exactly this name again
+    role: str
+    display: str        # what Evie says: the control's label (never typed text)
+    reason: str         # NUMBER_WORD | HOMOPHONE | CLOSE_LABEL
+
+
+def click_label(rest: str) -> str:
+    """The control name a click utterance asks for ("on the OK button" -> "ok")."""
+    return _CONTROL_NOUNS.sub("", re.sub(r"^on\s+", "", _app_name(rest).rstrip(".!? "))).strip()
+
+
+def _compared(label: str) -> str:
+    return (spoken(label) or "").replace(" ", "")
+
+
+def _name(t) -> str:
+    return (control_name(t) or "").replace(" ", "")
+
+
+def click_proposal(ci: "ChooserInput", label: str) -> Optional[ClickProposal]:
+    """The one control to propose for this click, or None (act or refuse as before). Pure."""
+    word, wanted = label.strip().lower(), _compared(label)
+    actionable = _targets_for(ci, Op.CLICK_ELEMENT)
+
+    def propose(t, reason: str) -> ClickProposal:
+        return ClickProposal(index=t.index, name=_name(t), role=t.role, display=t.label or control_name(t) or "",
+                             reason=reason)
+
+    exact = [t for t in actionable if wanted and _name(t) == wanted]
+    if word in NUMBER_TOKENS:
+        return propose(exact[0], "NUMBER_WORD") if len(exact) == 1 else None
+    if word in HOMOPHONES and not [t for t in ci.targets if _name(t) == wanted]:
+        hits = [t for t in actionable if _name(t) == HOMOPHONES[word]]
+        return propose(hits[0], "HOMOPHONE") if len(hits) == 1 else None
+    if not exact and wanted:
+        names = sorted({_name(t) for t in actionable if _name(t)})
+        close = difflib.get_close_matches(wanted, names, n=2, cutoff=CLOSE_LABEL_CUTOFF)
+        if close and (len(close) == 1 or difflib.SequenceMatcher(None, wanted, close[0]).ratio() >
+                      difflib.SequenceMatcher(None, wanted, close[1]).ratio()):
+            hits = [t for t in actionable if _name(t) == close[0]]
+            return propose(hits[0], "CLOSE_LABEL") if len(hits) == 1 else None
+    return None
+
+
+def proposal_for(utterance: str, ci: "ChooserInput") -> Optional[ClickProposal]:
+    """The proposal fast_path would make for this click utterance against ci (the router keeps it pending)."""
+    m = _CLICK.match(utterance)
+    if not m or m.group("verb").lower().startswith("double"):
+        return None
+    return click_proposal(ci, click_label(m.group("rest")))
+
+
 def control_name(t) -> Optional[str]:
     """The name a person would use for a control: its visible label; for an UNLABELLED control only, its
     accessibility identifier split into words ("AllClear" -> "all clear"). Digits are spelled out so "7" and
@@ -478,15 +543,16 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = (),
             return _ask("click", "UNRESOLVED_REFERENCE", "What should I click?")
         if m.group("verb").lower().startswith("double"):
             return _blocked("click", "DOUBLE_CLICK_NOT_ENABLED")
-        label = _CONTROL_NOUNS.sub("", re.sub(r"^on\s+", "", rest.rstrip(".!? "))).strip()
+        label = click_label(rest)
         # Spacing-insensitive, still exact: "AllClear", "all clear" and "allclear" name the same control.
-        wanted = (spoken(label) or "").replace(" ", "")
-        named = [t for t in ci.targets if wanted and (control_name(t) or "").replace(" ", "") == wanted]
-        if not named and wanted == "to":                  # DECISIONS.md #43: "to" is the digit 2 only when nothing is
-            named = [t for t in ci.targets if (control_name(t) or "").replace(" ", "") == "2"]   # named "to"
+        wanted = _compared(label)
+        named = [t for t in ci.targets if wanted and _name(t) == wanted]
         hits = [t for t in _targets_for(ci, Op.CLICK_ELEMENT) if t in named]
         debug_transcripts.record("click_target", said=label, compared=wanted,     # opt-in (DECISIONS.md #28)
                                  label_matches=len(named), actionable_matches=len(hits))
+        proposal = click_proposal(ci, label)                 # DECISIONS.md #50: propose, never act, on these
+        if proposal is not None:
+            return _ask("click", "CONFIRM_TARGET", f"Did you mean {proposal.display}?", [proposal.index])
         if not hits and any(t.enabled is False for t in named):
             return _blocked("click", "CONTROL_DISABLED")
         return _unique_target("click", ci, Op.CLICK_ELEMENT, hits, "CONTROL_NOT_FOUND",

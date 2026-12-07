@@ -21,9 +21,11 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
-from services.computer_control.chooser import AppRef, ChooserInput
-from services.computer_control.chooser_boundary import FastPathChooser
-from services.computer_control.fast_path import FastPathResult, fast_path
+from dataclasses import dataclass
+
+from services.computer_control.chooser import AppRef, ChooserInput, build_input
+from services.computer_control.chooser_boundary import ChooserOutcome, FastPathChooser, _checked, validate_output
+from services.computer_control.fast_path import FastPathResult, _name, _targets_for, fast_path, proposal_for
 from services.computer_control.gate import derive_allowed_apps
 from services.computer_control.models import ActionStatus, Op, normalize_voice_transcript
 from services.computer_control.orchestrator import Orchestrator
@@ -219,6 +221,9 @@ def reply_for(summary: Dict[str, Any]) -> str:
         return "TIMEOUT: Command execution timed out."
     if status != "SESSION_ENDED":
         return {"STOPPED": "Stopped.", "NOTHING_TO_STOP": "Nothing is running.", "BUSY": "Another task is running.",
+                "CONFIRMATION_DECLINED": "Okay, I did nothing.",                       # DECISIONS.md #50
+                "CONFIRMATION_REFUSED": "Say yes with push-to-talk to confirm. I did nothing.",
+                "CONFIRMATION_EXPIRED": "That question expired, so I did nothing.",
                 "IDENTITY_NOT_VERIFIED": "Computer control isn't available in this runtime.",
                 "UNAVAILABLE": "Computer control isn't available here.",
                 "OBSERVE_FAILED": "I couldn't read the screen, so I did nothing."}.get(status, "I did nothing.")
@@ -237,6 +242,7 @@ def reply_for(summary: Dict[str, Any]) -> str:
 
 
 _ASK_QUESTIONS = {
+    "CONFIRM_TARGET": "Did you mean that control? Say yes with push-to-talk.",
     "UNRESOLVED_REFERENCE": "Which one do you mean?",
     "AMBIGUOUS_TARGET": "More than one control matches. Which one do you mean?",
     "AMBIGUOUS_APP": "More than one app has that name. Which one do you mean?",
@@ -282,6 +288,48 @@ class _Clock:
         return time.monotonic()
 
 
+# --- DECISIONS.md #50: propose-and-confirm ---
+CONFIRM_TTL_S = 15.0
+YES_PHRASES = frozenset({"yes", "yeah", "yep", "yes please"})
+NO_PHRASES = frozenset({"no", "nope", "no thanks", "cancel"})
+
+
+@dataclass(frozen=True)
+class PendingClick:
+    """A click Evie proposed ("Did you mean four?") and will make only on a push-to-talk "yes" before expires_at."""
+    app: str            # bundle id of the app it was proposed in
+    name: str           # spacing-free control name; the confirmed click must find exactly one actionable match
+    role: str
+    display: str
+    reason: str
+    expires_at: float
+
+
+class _ConfirmedChooser:
+    """Chooses exactly the confirmed control in a FRESH observation, then DONE; anything else is BLOCKED.
+    The one deliberate exception to hardening's grammar precedence (a grammar ASK outranks an ACTION): the grammar's
+    ASK here IS the proposal the user just confirmed with push-to-talk. The decision is still validated against the
+    fresh observation, and the gate, verification and audit apply downstream as for any action."""
+
+    def __init__(self, pending: PendingClick):
+        self.pending = pending
+
+    def choose(self, u, o, recent=(), step=1, allowed_apps=()):
+        ci = build_input(u, o, recent, step, 0, allowed_apps)
+        if any(r.status == "SUCCESS" for r in recent):
+            return _checked("fast_path", {"status": "DONE"}, ci, o, "confirmed")
+        hits = [t for t in _targets_for(ci, Op.CLICK_ELEMENT)
+                if _name(t) == self.pending.name and t.role == self.pending.role]
+        if len(hits) != 1:
+            return _checked("fast_path", {"status": "BLOCKED", "reason": "CONFIRMED_TARGET_GONE"}, ci, o, "confirmed")
+        raw = {"status": "ACTION", "op": Op.CLICK_ELEMENT.value, "args": {}, "obs_id": ci.obs_id,
+               "target_index": hits[0].index}
+        checked = validate_output(raw, ci, o)
+        if not checked.ok:
+            return _checked("fast_path", {"status": "BLOCKED", "reason": "CONFIRMED_TARGET_INVALID"}, ci, o, "confirmed")
+        return ChooserOutcome(source="fast_path", decision=checked.decision, rule="confirmed")
+
+
 class ComputerControlRuntime:
     """Host-provided runtime: the worker (running under the HOST process identity) and the audit log."""
 
@@ -292,6 +340,7 @@ class ComputerControlRuntime:
         self.slot = ActiveSessionSlot()
         self.history: List[Dict[str, Any]] = []
         self.target_bundle_id: Optional[str] = None
+        self.pending: Optional[PendingClick] = None            # DECISIONS.md #50
 
     def identity(self) -> Tuple[bool, List[str]]:
         status = self.worker.probe()
@@ -305,8 +354,12 @@ class ComputerControlRuntime:
         """Immediately resets active session state and releases the session slot lock."""
         self.slot.reset()
 
-    def run(self, utterance: str) -> Dict[str, Any]:
+    def run(self, utterance: str, source: str = "ipc") -> Dict[str, Any]:
+        """source: "ptt" for push-to-talk (the signed service's own microphone), anything else for IPC clients."""
         started = time.monotonic()
+        confirmation = self._confirmation(utterance, source)
+        if confirmation is not None:
+            return self._done(confirmation, started)
         try:
             from native_ui import update_transcript
             update_transcript(utterance)
@@ -368,6 +421,36 @@ class ComputerControlRuntime:
         }
         return self._done(combined, started)
 
+    def _confirmation(self, utterance: str, source: str) -> Optional[Dict[str, Any]]:
+        """DECISIONS.md #50: the reply to a pending "Did you mean X?". None = not a reply; run the utterance as usual
+        (any other utterance drops the proposal)."""
+        pending, self.pending = self.pending, None
+        if pending is None:
+            return None
+        said = normalize_transcript(utterance).rstrip(".!? ")
+        if said not in YES_PHRASES and said not in NO_PHRASES:
+            debug_transcripts.record("confirmation", outcome="DROPPED_BY_OTHER_COMMAND")
+            return None
+        if self.clock.now() > pending.expires_at:
+            outcome = {"status": "CONFIRMATION_EXPIRED", "stop_reason": "CONFIRMATION_EXPIRED"}
+        elif said in NO_PHRASES:
+            outcome = {"status": "CONFIRMATION_DECLINED", "stop_reason": "CONFIRMATION_DECLINED"}
+        elif source != "ptt":
+            outcome = {"status": "CONFIRMATION_REFUSED", "stop_reason": "CONFIRM_REQUIRES_PUSH_TO_TALK"}
+        else:
+            outcome = self._run_confirmed(pending)
+        debug_transcripts.record("confirmation", outcome=outcome.get("stop_reason") or outcome.get("status"))
+        return outcome
+
+    def _run_confirmed(self, pending: PendingClick) -> Dict[str, Any]:
+        ok, reasons = self.identity()
+        if not ok:
+            return {"status": "IDENTITY_NOT_VERIFIED", "reasons": reasons}
+        pre = self.worker.observe(bundle_id=pending.app)
+        if pre.status != "OK" or pre.observation is None:
+            return {"status": "OBSERVE_FAILED", "reason": f"{pre.status}:{pre.reason}"}
+        return self._session(f"click {pending.display}", pre.observation, pending.app, [], _ConfirmedChooser(pending))
+
     def _run_single_command(self, utterance: str, started: float) -> Dict[str, Any]:
         raw_transcript, norm_text = normalize_voice_transcript(utterance)
         cmd_text = norm_text if norm_text else utterance
@@ -420,7 +503,23 @@ class ComputerControlRuntime:
             observe_bundle = pre.observation.app.bundle_id
 
         obs0 = pre.observation
+        chooser = FastPathChooser()
 
+        class _InstalledChooser:                               # passes installed_apps to the fast path
+            def choose(self, u, o, recent=(), step=1, allowed_apps=()):
+                return chooser.choose(u, o, recent=recent, step=step, allowed_apps=allowed_apps, installed_apps=installed)
+
+        summary = self._session(cmd_text, obs0, observe_bundle, installed, _InstalledChooser())
+        if summary.get("ask_reason") == "CONFIRM_TARGET":       # DECISIONS.md #50: remember what was proposed
+            proposal = proposal_for(cmd_text, build_input(cmd_text, obs0))
+            if proposal is not None:
+                self.pending = PendingClick(app=observe_bundle, name=proposal.name, role=proposal.role,
+                                            display=proposal.display, reason=proposal.reason,
+                                            expires_at=self.clock.now() + CONFIRM_TTL_S)
+                summary["confirm_question"] = f"Did you mean {proposal.display}?"
+        return summary
+
+    def _session(self, cmd_text: str, obs0, observe_bundle: str, installed, session_chooser) -> Dict[str, Any]:
         print(f"3 CANDIDATES targets={len(obs0.targets)}", flush=True)
         allowed = derive_allowed_apps(cmd_text, obs0.frontmost, obs0.running_apps, installed_apps=installed) or frozenset({obs0.app.bundle_id})
         session = ComputerControlSession(f"cc-{uuid.uuid4().hex[:12]}", cmd_text, allowed, clock=self.clock, installed_apps=installed)
@@ -439,14 +538,8 @@ class ComputerControlRuntime:
 
             orchestrator = Orchestrator(session, lambda bundle: self.worker.observe(bundle_id=bundle), self._act,
                                         checkpoint=checkpoint, step_log=self.step_log)
-            chooser = FastPathChooser()
-            # Wrap chooser to pass installed_apps
-            class _InstalledChooser:
-                def choose(self, u, o, recent=(), step=1, allowed_apps=()):
-                    return chooser.choose(u, o, recent=recent, step=step, allowed_apps=allowed_apps, installed_apps=installed)
-
             try:
-                result = orchestrator.run_command(_InstalledChooser(), observe_bundle)
+                result = orchestrator.run_command(session_chooser, observe_bundle)
             except Exception as e:
                 import traceback
                 print(f"EXCEPT IN RUN_COMMAND: {type(e).__name__}", flush=True)
@@ -498,8 +591,8 @@ def get_runtime() -> Optional[ComputerControlRuntime]:
     return _RUNTIME
 
 
-def handle(command: str) -> Dict[str, Any]:
+def handle(command: str, source: str = "ipc") -> Dict[str, Any]:
     runtime = get_runtime()
     if runtime is None:
         return {"status": "UNAVAILABLE", "reason": "NO_COMPUTER_CONTROL_RUNTIME"}
-    return runtime.run(command)
+    return runtime.run(command, source=source)

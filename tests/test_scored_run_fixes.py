@@ -74,11 +74,12 @@ def _button(label):
     return {"role": "AXButton", "label": label, "enabled": True, "actions": ("AXPress",)}
 
 
-def test_click_to_presses_two_when_no_control_is_named_to():
+def test_click_to_proposes_two_when_no_control_is_named_to():
+    # #43 found the 2/two control; #50 makes "to" a proposal ("Did you mean two?") instead of a click
     d = choose("click to", observation((_button("one"), _button("two")))).decision
-    assert isinstance(d, ValidatedAction) and (d.op, d.target_index) == (Op.CLICK_ELEMENT, 1)
+    assert isinstance(d, AskDecision) and d.reason == "CONFIRM_TARGET" and d.candidates == (1,)
     d = choose("click to", observation((_button("1"), _button("2")))).decision
-    assert isinstance(d, ValidatedAction) and d.target_index == 1
+    assert isinstance(d, AskDecision) and d.candidates == (1,)
 
 
 def test_a_control_named_to_wins():

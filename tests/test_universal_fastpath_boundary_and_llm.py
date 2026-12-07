@@ -56,9 +56,8 @@ def test_fastpath_click_digit_direct_decision():
     ci = make_ci("click 2", [target_0, target_1])
     res = fast_path(ci)
     assert res.kind == "DECISION"
-    assert res.decision["status"] == "ACTION"
-    assert res.decision["op"] == "click_element"
-    assert res.decision["target_index"] == 1
+    # DECISIONS.md #50: a number click proposes the control ("Did you mean 2?"); only a push-to-talk yes clicks it
+    assert (res.decision["status"], res.decision["reason"], res.decision["candidates"]) == ("ASK", "CONFIRM_TARGET", [1])
 
 
 def test_fastpath_click_plus_resolves_offline_to_add():

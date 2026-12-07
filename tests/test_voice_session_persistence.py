@@ -43,7 +43,7 @@ def service(monkeypatch, tmp_path):
     monkeypatch.setattr(svc, "stop_runtime", lambda: setattr(svc, "runtime", None))
     script = {}
 
-    def handle(transcript):
+    def handle(transcript, source="ipc"):
         outcome = script.get(transcript, OK)
         if isinstance(outcome, Exception):
             raise outcome
