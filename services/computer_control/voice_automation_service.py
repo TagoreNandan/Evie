@@ -97,6 +97,12 @@ class VoiceAutomationService:
         with self._command_lock:
             return self.handle_message(raw, True, source="ptt")[0]
 
+    def confirm_question_spoken(self) -> None:
+        """DECISIONS.md #51: push-to-talk finished playing "Did you mean X?"; start the answer window now."""
+        runtime = self.runtime
+        if runtime is not None and hasattr(runtime, "start_confirm_window"):
+            runtime.start_confirm_window()
+
     def on_key_event(self, line: str) -> None:
         voice = self.voice
         if voice is None:
@@ -290,6 +296,7 @@ class VoiceAutomationService:
                     "request_id": request_id,
                     "session_id": session_id,
                     "ask_reason": ask_reason,
+                    "confirm_pending": bool(summary.get("confirm_question")),     # DECISIONS.md #51
                     "action_outcome": outcome_status,
                     "summary": summary,
                 }, True
@@ -397,12 +404,14 @@ class VoiceAutomationService:
 def _make_voice_input(service: "VoiceAutomationService", settings):
     from services.stt.capture import SessionMic
     from services.stt.engine import WhisperEngine
+    from services.stt.feedback import Feedback
     from services.stt.ptt import PushToTalk
     from services.stt.voice_input import VoiceInput
     if service.engine is None:                              # DECISIONS.md #35: loaded once, kept across sessions
         service.engine = WhisperEngine()
     return VoiceInput(service.engine, SessionMic(), PushToTalk(settings.ptt_mode), service.run_voice_command,
-                      is_busy=service._command_lock.locked)
+                      is_busy=service._command_lock.locked, feedback=Feedback(voice=settings.tts_voice),
+                      on_question_spoken=service.confirm_question_spoken)
 
 
 def read_key_events(service: "VoiceAutomationService", stream=None) -> None:

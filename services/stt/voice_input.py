@@ -33,11 +33,13 @@ class VoiceInput:
     def __init__(self, engine: WhisperEngine, mic: SessionMic, ptt: PushToTalk,
                  run_command: Callable[[str], Dict[str, Any]], is_busy: Callable[[], bool],
                  feedback: Optional[Feedback] = None, clock: Callable[[], float] = time.monotonic,
-                 emit: Callable[[str], None] = lambda line: print(line, flush=True), spawn: Optional[Callable] = None):
+                 emit: Callable[[str], None] = lambda line: print(line, flush=True), spawn: Optional[Callable] = None,
+                 on_question_spoken: Callable[[], None] = lambda: None):
         self.engine, self.mic, self.ptt = engine, mic, ptt
         self._run_command, self._external_busy = run_command, is_busy
         self.feedback, self.clock, self._emit = feedback or Feedback(), clock, emit
         self._spawn = spawn or (lambda fn: threading.Thread(target=fn, daemon=True).start())
+        self._on_question_spoken = on_question_spoken      # DECISIONS.md #51: the confirm window starts here
         self._processing = False
         self._lock = threading.Lock()
         self._ticker: Optional[threading.Thread] = None
@@ -46,6 +48,7 @@ class VoiceInput:
     # --- session lifetime (DECISIONS.md #30: the microphone is open for the whole session) ---
 
     def open(self) -> Optional[str]:
+        self.feedback.self_test()                          # DECISIONS.md #51: TTS OK / TTS_UNAVAILABLE
         code = self.engine.load() or self.mic.open()
         self._emit(f"STT_SESSION {code or 'READY'} mode={self.ptt.mode} load_ms={self.engine.load_ms} "
                    f"peak_rss_mb={peak_rss_mb()}")
@@ -119,7 +122,11 @@ class VoiceInput:
             if status == "OK":
                 self.feedback.sound("done")
             elif status in ("ASKING", "CLARIFICATION_NEEDED"):
-                self.feedback.say(str(reply.get("ask_reason") or "Which one do you mean?"))
+                spoken = self.feedback.say(str(reply.get("ask_reason") or "Which one do you mean?"), question=True)
+                if reply.get("confirm_pending"):           # DECISIONS.md #51: the 15 s starts when playback ends
+                    self.feedback.wait(spoken)
+                    self._emit("SAY_END")
+                    self._on_question_spoken()
             else:
                 self.feedback.say(str(reply.get("error") or "That did not work."))
         finally:

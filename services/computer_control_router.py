@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from services.computer_control.chooser import AppRef, ChooserInput, build_input
 from services.computer_control.chooser_boundary import ChooserOutcome, FastPathChooser, _checked, validate_output
@@ -420,6 +420,11 @@ class ComputerControlRuntime:
             "sub_commands": sub_commands,
         }
         return self._done(combined, started)
+
+    def start_confirm_window(self) -> None:
+        """DECISIONS.md #51: the question has finished playing, so the 15 s answer window starts now."""
+        if self.pending is not None:
+            self.pending = replace(self.pending, expires_at=self.clock.now() + CONFIRM_TTL_S)
 
     def _confirmation(self, utterance: str, source: str) -> Optional[Dict[str, Any]]:
         """DECISIONS.md #50: the reply to a pending "Did you mean X?". None = not a reply; run the utterance as usual

@@ -284,14 +284,22 @@ class FakeMic:
 
 
 class FakeFeedback:
-    def __init__(self):
-        self.sounds, self.spoken = [], []
+    def __init__(self, tts_ok=True):
+        self.sounds, self.spoken, self.waited, self.tts_ok, self.tested = [], [], [], tts_ok, 0
+
+    def self_test(self):
+        self.tested += 1
+        return self.tts_ok
 
     def sound(self, name):
         self.sounds.append(name)
 
-    def say(self, text):
+    def say(self, text, question=False):
         self.spoken.append(text)
+        return f"handle-{len(self.spoken)}"
+
+    def wait(self, handle, timeout=15.0):
+        self.waited.append(handle)
 
 
 def make_input(text="Click one.", code=None, reply=None, mode="hold", busy=lambda: False, clock=None):
@@ -368,7 +376,8 @@ def test_status_lines_carry_codes_and_numbers_never_the_transcript():
 def test_open_reports_load_and_memory_and_closes_the_mic_on_failure():
     lines = []
     vi = voice_input.VoiceInput(FakeEngine(load_code="STT_MODEL_MISSING"), FakeMic(), PushToTalk(),
-                                run_command=lambda t: {}, is_busy=lambda: False, emit=lines.append)
+                                run_command=lambda t: {}, is_busy=lambda: False, emit=lines.append,
+                                feedback=FakeFeedback())
     assert vi.open() == "STT_MODEL_MISSING" and vi.mic.events == ["close"]
     assert lines[0].startswith("STT_SESSION STT_MODEL_MISSING mode=hold load_ms=5 peak_rss_mb=")
 
@@ -533,3 +542,101 @@ def test_the_frozen_engine_transcribes_every_held_out_clip():
         audio, _ = sf.read(path, dtype="int16")
         codes.append(e.transcribe(audio).code)
     assert len(codes) == 26 and not [c for c in codes if c and c.startswith("STT_DECODE_FAILED")]
+
+
+# --- ruling #34 (restored: dropped by mistake in fec122c): a whisper session refuses browser commands ---
+
+def command(svc, sid="sess", text="click one", **kw):
+    return svc.handle_message(json.dumps({"op": "COMMAND", "session_id": sid, "transcript": text}).encode(), True,
+                              **kw)[0]
+
+
+def test_browser_commands_are_refused_during_a_whisper_session(monkeypatch, capsys):
+    svc, _ = service(monkeypatch)
+    start(svc)
+    ran = []
+    monkeypatch.setattr("services.computer_control_router.handle", lambda t, source="ipc": ran.append(t) or {})
+    reply = command(svc)
+    assert (reply["status"], reply["error"]) == ("ERROR", "BROWSER_INPUT_DISABLED") and ran == []
+    out = capsys.readouterr().out
+    assert "1 COMMAND_REFUSED BROWSER_INPUT_DISABLED" in out and "COMMAND_RECEIVED" not in out
+
+
+def test_push_to_talk_commands_still_run_during_a_whisper_session(monkeypatch):
+    svc, _ = service(monkeypatch)
+    start(svc)
+    monkeypatch.setattr("services.computer_control_router.handle",
+                        lambda t, source="ipc": {"status": "SESSION_ENDED", "final_state": "DONE_VERIFIED"})
+    assert command(svc, source="ptt")["status"] == "OK"
+    assert svc.run_voice_command("click one")["status"] == "OK"
+
+
+def test_browser_commands_run_in_a_browser_session(monkeypatch):
+    svc, _ = service(monkeypatch, speech_input="browser")
+    start(svc)
+    monkeypatch.setattr("services.computer_control_router.handle",
+                        lambda t, source="ipc": {"status": "SESSION_ENDED", "final_state": "DONE_VERIFIED"})
+    assert command(svc)["status"] == "OK"
+
+
+def test_a_refused_browser_command_is_still_logged_by_main_py(monkeypatch):
+    """Ruling #37 relies on it: any browser command during a whisper run leaves a voice_command_log row."""
+    from fastapi.testclient import TestClient
+    import main
+    from services import voice_pipeline
+
+    class Client:
+        def command(self, session_id, transcript, allow_autostart=False):
+            return {"status": "ERROR", "error": "BROWSER_INPUT_DISABLED"}
+    logged = []
+    monkeypatch.setattr(main, "get_voice_automation_client", lambda: Client())
+    monkeypatch.setattr(voice_pipeline, "log_voice_command", lambda *a, **k: logged.append(a))
+    data = TestClient(main.app).post("/voice/automation", json={"session_id": "s", "transcript": "click one"}).json()
+    assert data["status"] == "ERROR" and "push-to-talk" in data["reply"] and len(logged) == 1
+
+
+# --- ruling #35: the model loads once per service process ---
+
+def test_the_model_loads_once_across_sessions(monkeypatch, tmp_path):
+    from services.stt import engine as engine_mod
+    model_path = tmp_path / "ggml-small.bin"
+    model_path.write_bytes(b"x")
+    built = []
+    real = engine_mod.WhisperEngine
+    monkeypatch.setattr(engine_mod, "WhisperEngine", lambda: real(
+        model_factory=lambda p, prompt: built.append(p) or object(), model_path=str(model_path),
+        verify_hash=lambda p: config.MODEL_SHA256))
+    monkeypatch.setattr(capture, "SessionMic", lambda: FakeMic())
+    from services.stt import feedback as feedback_mod                         # no real `say` in tests (#51)
+    monkeypatch.setattr(feedback_mod, "Feedback", lambda voice: FakeFeedback())
+    svc = vas.VoiceAutomationService(db_path=":memory:")
+    svc.start_runtime = lambda: None
+    svc.runtime = type("R", (), {"identity": lambda self: (True, [])})()
+    monkeypatch.setattr(vas.voice_settings, "load", lambda: settings.VoiceSettings("whisper", "hold"))
+    first = start(svc, "a")
+    engine_after_first = svc.engine
+    svc.handle_message(json.dumps({"op": "STOP", "session_id": "a"}).encode(), True)
+    second = start(svc, "b")
+    svc.voice.close()
+    assert first["stt_status"] == second["stt_status"] == "READY"
+    assert len(built) == 1 and svc.engine is engine_after_first
+
+
+# --- ruling #36: a ready sound when the lock frees ---
+
+def test_ready_plays_only_after_a_command_ran_and_the_lock_is_free():
+    vi, _, fb, _ = make_input(code="STT_NO_SPEECH")
+    vi.key_down(); vi.key_up()
+    assert "ready" not in fb.sounds                                                   # no command, no lock taken
+    still_busy = {"v": False}
+    vi2, _, fb2, _ = make_input(busy=lambda: still_busy["v"])
+    vi2.key_down()
+    still_busy["v"] = True                                                            # another command holds the lock
+    vi2.key_up()
+    assert fb2.sounds == ["start", "end", "done"]
+
+
+def test_ready_comes_after_the_spoken_reply():
+    vi, _, fb, _ = make_input(reply={"status": "CLARIFICATION_NEEDED", "ask_reason": "Which control?"})
+    vi.key_down(); vi.key_up()
+    assert fb.spoken == ["Which control?"] and fb.sounds[-1] == "ready" and not vi.busy()

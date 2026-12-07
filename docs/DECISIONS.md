@@ -794,3 +794,30 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   four test fakes of `router.handle` take the new `source` argument.
 - **Tests:** `tests/test_propose_and_confirm.py` (45; removing the proposal fails 23; accepting a browser yes fails
   1). **Status: IMPLEMENTED and TESTED; not run live** (owner: not yet).
+
+### 51. Spoken replies: an explicit voice, a startup self-test, SAY logging, and the confirm window after playback
+
+- **Cause (live #50 run, rows 1326-1337):** every question was spoken with the system default voice, which `say`
+  renders as an empty buffer on this Mac (system log: `AVAudioBuffer ... mDataByteSize (0) should be non-zero`;
+  re-rendered in the service's environment: default voice 0.005 s, `-v Samantha` 0.955 s). Nothing was heard, so
+  answers came late: one "yes" hit `STT_TIMEOUT` and its retry fell outside the 15 s window. The one yes that landed
+  inside it (row 1336, 14 s after its question) clicked 7 as designed.
+- **Owner ruling, implemented:**
+  1. **Voice:** `~/.evie/voice_settings.json` `"tts_voice"` (default **Samantha**; a plain voice name only, never a
+     path or an option, else `VOICE_SETTINGS_INVALID`); every `say` runs with `-v <voice>`.
+  2. **Self-test:** when a push-to-talk session opens, Evie renders "Ready." with that voice to a temporary file
+     (nothing plays) and logs `TTS OK voice=... ms=...`, or `TTS TTS_UNAVAILABLE` if it is under 0.2 s or fails.
+     While unavailable, a question plays a distinct sound (Hero) and an error plays the refused sound, instead of
+     silence (`SAY_SKIPPED TTS_UNAVAILABLE`).
+  3. **Logging:** each spoken reply logs `SAY` (never the text); a confirm question also logs `SAY_END` when it has
+     finished playing.
+  4. **Confirm window:** for a "Did you mean X?" question the service flags `confirm_pending`; push-to-talk waits
+     for playback to end (up to 15 s) and then the runtime restarts the 15 s window (`start_confirm_window`). Without
+     that signal (e.g. a browser session) the window still counts from the question. Presses during playback are
+     busy, so an answer cannot land before the question ends.
+- **Correction:** commit `fec122c` (#41-#46) dropped the seven #34-#36 tests from `tests/test_stt.py` (a slice that
+  replaced the model test also removed everything after it). They are restored here, adapted to `source` and with
+  `Feedback` stubbed so no test calls the real `say`. A per-file comparison against `c2b534d` shows no other test
+  file lost tests.
+- **Tests:** `tests/test_tts_feedback.py` (21; dropping `-v` or the playback wait fails 2). Suite 2416 passed.
+- **Status:** IMPLEMENTED and TESTED; the owner confirms audibility live.
