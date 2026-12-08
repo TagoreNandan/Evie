@@ -19,6 +19,7 @@ SOUNDS = {
     "done": "/System/Library/Sounds/Glass.aiff",
     "ready": "/System/Library/Sounds/Purr.aiff",          # DECISIONS.md #36: the command lock is free again
     "question": "/System/Library/Sounds/Hero.aiff",       # DECISIONS.md #51: a question that could not be spoken
+    "working": "/System/Library/Sounds/Morse.aiff",       # DECISIONS.md #55: a command is still running after 2 s
 }
 DEFAULT_VOICE = "Samantha"
 SELF_TEST_PHRASE = "Ready."

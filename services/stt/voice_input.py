@@ -17,6 +17,14 @@ from services.stt.engine import WhisperEngine
 from services.stt.feedback import Feedback
 from services.stt.ptt import Action, PushToTalk
 
+WORKING_AFTER_S = 2.0          # DECISIONS.md #55: a command still running after this plays the "working" sound
+
+
+def _daemon_timer(seconds: float, fn: Callable[[], None]) -> threading.Timer:
+    timer = threading.Timer(seconds, fn)
+    timer.daemon = True
+    return timer
+
 
 def peak_rss_mb() -> int:
     return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20)   # bytes on macOS
@@ -34,12 +42,13 @@ class VoiceInput:
                  run_command: Callable[[str], Dict[str, Any]], is_busy: Callable[[], bool],
                  feedback: Optional[Feedback] = None, clock: Callable[[], float] = time.monotonic,
                  emit: Callable[[str], None] = lambda line: print(line, flush=True), spawn: Optional[Callable] = None,
-                 on_question_spoken: Callable[[], None] = lambda: None):
+                 on_question_spoken: Callable[[], None] = lambda: None, timer: Callable = _daemon_timer):
         self.engine, self.mic, self.ptt = engine, mic, ptt
         self._run_command, self._external_busy = run_command, is_busy
         self.feedback, self.clock, self._emit = feedback or Feedback(), clock, emit
         self._spawn = spawn or (lambda fn: threading.Thread(target=fn, daemon=True).start())
         self._on_question_spoken = on_question_spoken      # DECISIONS.md #51: the confirm window starts here
+        self._timer = timer
         self._processing = False
         self._lock = threading.Lock()
         self._ticker: Optional[threading.Thread] = None
@@ -102,6 +111,10 @@ class VoiceInput:
 
     # --- one utterance ---
 
+    def _working(self) -> None:
+        self._emit("WORKING")
+        self.feedback.sound("working")
+
     def _process(self, audio) -> None:
         ran_command = False
         try:
@@ -116,7 +129,12 @@ class VoiceInput:
                 self._emit("STT_REFUSED DICTATION_CONFIRMATION_NOT_BUILT")
                 self.feedback.say("Typing by voice needs a read-back confirmation, which is not built yet.")
                 return
-            reply = self._run_command(result.text)
+            working = self._timer(WORKING_AFTER_S, self._working)
+            working.start()
+            try:
+                reply = self._run_command(result.text)
+            finally:
+                working.cancel()
             ran_command = True
             status = reply.get("status")
             if status == "OK":

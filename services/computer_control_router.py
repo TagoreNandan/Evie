@@ -224,6 +224,7 @@ def reply_for(summary: Dict[str, Any]) -> str:
                 "CONFIRMATION_DECLINED": "Okay, I did nothing.",                       # DECISIONS.md #50
                 "CONFIRMATION_REFUSED": "Say yes with push-to-talk to confirm. I did nothing.",
                 "CONFIRMATION_EXPIRED": "That question expired, so I did nothing.",
+                "CONFIRMATION_REPEAT": "Please say yes or no.",                        # DECISIONS.md #55
                 "IDENTITY_NOT_VERIFIED": "Computer control isn't available in this runtime.",
                 "UNAVAILABLE": "Computer control isn't available here.",
                 "OBSERVE_FAILED": "I couldn't read the screen, so I did nothing."}.get(status, "I did nothing.")
@@ -328,6 +329,26 @@ class _Clock:
 CONFIRM_TTL_S = 15.0
 YES_PHRASES = frozenset({"yes", "yeah", "yep", "yes please"})
 NO_PHRASES = frozenset({"no", "nope", "no thanks", "cancel"})
+# DECISIONS.md #55: for a risk question (#54) an answer may START with yes/no ("yes, send it", "no, don't"); a yes
+# with a negation after it ("yes, don't send") is not a yes. Anything else re-asks and keeps the question.
+_YES_WORDS, _NO_WORDS = frozenset({"yes", "yeah", "yep"}), frozenset({"no", "nope", "cancel"})
+_NEGATIONS = frozenset({"no", "nope", "not", "don't", "dont", "cancel", "stop", "wait"})
+
+
+def confirmation_answer(said: str, leading: bool) -> Optional[str]:
+    """"yes" / "no" / None for a normalized utterance; `leading` also accepts answers that start with yes/no."""
+    if said in YES_PHRASES:
+        return "yes"
+    if said in NO_PHRASES:
+        return "no"
+    if not leading:
+        return None
+    words = re.findall(r"[a-z']+", said.lower())
+    if words and words[0] in _NO_WORDS:
+        return "no"
+    if words and words[0] in _YES_WORDS and not _NEGATIONS.intersection(words[1:]):
+        return "yes"
+    return None
 
 
 @dataclass(frozen=True)
@@ -472,12 +493,17 @@ class ComputerControlRuntime:
         if pending is None:
             return None
         said = normalize_transcript(utterance).rstrip(".!? ")
-        if said not in YES_PHRASES and said not in NO_PHRASES:
+        answer = confirmation_answer(said, leading=pending.risk_confirm)
+        if answer is None:
+            if pending.risk_confirm and self.clock.now() <= pending.expires_at:
+                self.pending = pending                         # #55: re-ask; the question and its window stay open
+                debug_transcripts.record("confirmation", outcome="CONFIRMATION_REPEAT")
+                return {"status": "CONFIRMATION_REPEAT", "stop_reason": "CONFIRMATION_REPEAT"}
             debug_transcripts.record("confirmation", outcome="DROPPED_BY_OTHER_COMMAND")
             return None
         if self.clock.now() > pending.expires_at:
             outcome = {"status": "CONFIRMATION_EXPIRED", "stop_reason": "CONFIRMATION_EXPIRED"}
-        elif said in NO_PHRASES:
+        elif answer == "no":
             outcome = {"status": "CONFIRMATION_DECLINED", "stop_reason": "CONFIRMATION_DECLINED"}
         elif source != "ptt":
             outcome = {"status": "CONFIRMATION_REFUSED", "stop_reason": "CONFIRM_REQUIRES_PUSH_TO_TALK"}
@@ -490,7 +516,7 @@ class ComputerControlRuntime:
         ok, reasons = self.identity()
         if not ok:
             return {"status": "IDENTITY_NOT_VERIFIED", "reasons": reasons}
-        pre = self.worker.observe(bundle_id=pending.app)
+        pre = self._observe(bundle_id=pending.app)
         if pre.status != "OK" or pre.observation is None:
             return {"status": "OBSERVE_FAILED", "reason": f"{pre.status}:{pre.reason}"}
         return self._session(f"click {pending.display}", pre.observation, pending.app, [], _ConfirmedChooser(pending),
@@ -531,18 +557,18 @@ class ComputerControlRuntime:
         # Finder (always running) instead of a possibly huge or degraded frontmost app.
         activation = fp.rule in ("activate", "quit")
         if activation:
-            pre = self.worker.observe(bundle_id=FINDER)
+            pre = self._observe(bundle_id=FINDER)
             if pre.status != "OK" or pre.observation is None:
                 return {"status": "OBSERVE_FAILED", "reason": f"{pre.status}:{pre.reason}"}
             observe_bundle = FINDER
         elif self.target_bundle_id:
-            pre = self.worker.observe(bundle_id=self.target_bundle_id)
+            pre = self._observe(bundle_id=self.target_bundle_id)
             if pre.status != "OK" or pre.observation is None:
                 self.target_bundle_id = None
                 return {"status": "OBSERVE_FAILED", "reason": f"{pre.status}:{pre.reason}"}
             observe_bundle = self.target_bundle_id
         else:
-            pre = self.worker.observe(frontmost=True)
+            pre = self._observe(frontmost=True)
             if pre.status != "OK" or pre.observation is None:
                 return {"status": "OBSERVE_FAILED", "reason": f"{pre.status}:{pre.reason}"}
             observe_bundle = pre.observation.app.bundle_id
@@ -583,7 +609,7 @@ class ComputerControlRuntime:
                 if self.extra_checkpoint is not None:
                     self.extra_checkpoint(where, session)
 
-            orchestrator = Orchestrator(session, lambda bundle: self.worker.observe(bundle_id=bundle), self._act,
+            orchestrator = Orchestrator(session, lambda bundle: self._observe(bundle_id=bundle), self._act,
                                         checkpoint=checkpoint, step_log=self.step_log)
             try:
                 result = orchestrator.run_command(session_chooser, observe_bundle)
@@ -623,6 +649,22 @@ class ComputerControlRuntime:
             "audit_failures": orchestrator.audit_failures,
             "searched_app": spoken_app_name(obs0.app),                   # DECISIONS.md #53: spoken, never logged
             **({"confirm_question": confirm_question} if confirm_question else {})}
+
+    def _observe(self, **kwargs):
+        """Every worker observation, timed (DECISIONS.md #55): codes and numbers only, never labels or text."""
+        started = time.monotonic()
+        result = self.worker.observe(**kwargs)
+        ms = round((time.monotonic() - started) * 1000)
+        obs = result.observation
+        if obs is None:
+            print(f"3 OBSERVE_TIMING elapsed_ms={ms} status={result.status} "
+                  f"reason={reason_code(result.reason) if result.reason else '-'}", flush=True)
+        else:
+            settled = obs.settle.status.value == "settled"
+            print(f"3 OBSERVE_TIMING elapsed_ms={ms} settled={'yes' if settled else 'no'} "
+                  f"settle={obs.settle.status.value} settle_ms={obs.settle.elapsed_ms} targets={len(obs.targets)} "
+                  f"app={obs.app.bundle_id}", flush=True)
+        return result
 
     def _act(self, request, utterance, allowed_apps):
         return self.worker.act(request, utterance=utterance, allowed_apps=allowed_apps)

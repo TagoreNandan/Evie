@@ -921,3 +921,30 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   `tests/test_benchmark_tasks_v1.py` (8). Suite 2502 passed (was 2451).
 - **Status:** IMPLEMENTED and TESTED; not run live. Expected benchmark FAILs today: 3 (dictation refused), 11 and 12
   (media keys not built), probably 15.
+
+### 55. Risk questions re-ask on a non-answer; observations are timed; a working sound; an 8 s settle cap; an audit row for an unsettled UI
+
+- **Cause (live F7 run in Mail, 8 Dec 22:16-22:18, row 1375):** `CONFIRM_MEDIUM:SEND` asked correctly, but the
+  question came 28.1 s after the key was released (system log: end sound 22:16:59.27, `say` 22:17:27.36). STT took
+  1.2 s; choose and gate are code; the rest was four observations of Mail (router 150 targets, then 150 and 150
+  unsettled, then 26 settled; `worker_crash.log`). The owner pressed 5 times meanwhile (`STT_BUSY`). The next
+  utterance (22:17:34, inside the window) was not an accepted answer, so it dropped the question (#50 rule) and ran
+  as a command: four unsettled observations, `OBSERVATION_NOT_SETTLED`, no audit row, "I didn't do that." 33 s
+  later. Whether Mail's message download kept the UI from settling is likely but unproven (settle status was not
+  logged; Mail observed afterwards: 26 targets, settled in 1.1-1.2 s).
+- **Owner ruling, implemented:**
+  1. **Risk questions only (#54 `CONFIRM_MEDIUM`):** an utterance that is not an answer re-asks "Please say yes or
+     no." (`CONFIRMATION_REPEAT`), runs nothing, and keeps the question with its **original** window (not
+     extended, so it cannot loop). Answers may start with yes/no: "yes, send it" is yes, "no, don't send" is no; a
+     yes followed by a negation ("yes, don't send", "yes, wait") is not an answer. After the window a non-answer
+     runs as a command, as before. #50 target proposals keep their rule (exact answers; anything else drops them).
+  2. **Every observation is timed:** `3 OBSERVE_TIMING elapsed_ms=N settled=yes|no settle=<status> settle_ms=N
+     targets=N app=<bundle id>` (or `status=<code> reason=<code>`) in `service.out`. Codes and numbers only.
+  3. **Working sound:** a push-to-talk command still running 2 s after it was sent plays Morse.aiff once and logs
+     `WORKING`.
+  4. **Settle cap 8 s:** no re-observation starts once 8 s have passed since the session's first observation began
+     (an observation already running finishes within the worker's observe timeout); at most 3 attempts as before.
+  5. **Audit row:** a session that never sees a settled UI writes one row (`FAILED`, `OBSERVATION_NOT_SETTLED`).
+- **Tests:** `tests/test_settle_and_reask.py` (44; the file does not import on the previous code). Suite 2546
+  passed (was 2502).
+- **Status:** IMPLEMENTED and TESTED; not run live.

@@ -60,6 +60,7 @@ ORCHESTRATABLE = frozenset({
 })
 QUIT_GOAL_OBSERVE_BUNDLE = "com.apple.finder"   # always running; never the app that was just quit
 MAX_OBSERVE_ATTEMPTS = 3            # re-observation while the UI settles is not an action
+SETTLE_CAP_S = 8.0                  # DECISIONS.md #55: no re-observation starts once 8 s have gone on settling
 
 
 class TargetSelector(_Strict):
@@ -184,8 +185,14 @@ class Orchestrator:
                                    observations=tuple(self.observations), events=tuple(self.events))
 
     def _fresh_observation(self, bundle_id: str) -> Optional[Observation]:
-        """A NEW observation accepted by the session, or None (session then terminal). Never reuses the old one."""
-        for _ in range(MAX_OBSERVE_ATTEMPTS):
+        """A NEW observation accepted by the session, or None (session then terminal). Never reuses the old one.
+        DECISIONS.md #55: re-observing for a settled UI stops after SETTLE_CAP_S in total (checked before each
+        re-observation; one already in flight finishes within the worker's observe timeout), and a session that
+        never saw a settled UI writes one audit row (FAILED, OBSERVATION_NOT_SETTLED)."""
+        started, last = self.session.clock.now(), None
+        for attempt in range(MAX_OBSERVE_ATTEMPTS):
+            if attempt and self.session.clock.now() - started >= SETTLE_CAP_S:
+                break
             if self._stopped("before_observe"):
                 return None
             result = self._observe(bundle_id)
@@ -200,6 +207,7 @@ class Orchestrator:
                 self._stopped("after_observe")
                 return None
             self.observations.append(obs.obs_id)
+            last = obs
             self._event("OBSERVE", f"{obs.obs_id} app={obs.app.bundle_id} "
                                    f"frontmost={obs.frontmost.bundle_id if obs.frontmost else None}")
             state = self.session.observe(obs)
@@ -208,6 +216,8 @@ class Orchestrator:
             if state is SessionState.CHOOSING:
                 return obs
         self.session.fail("OBSERVATION_NOT_SETTLED")
+        if last is not None:
+            self._audit_decision({}, last)
         self._stopped("after_observe")
         return None
 
