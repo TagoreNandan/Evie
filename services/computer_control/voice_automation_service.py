@@ -12,6 +12,10 @@ Security Boundary:
 - Authenticated via secret stored in OS keyring (`keyring_utils.py`), constant-time compared.
 - Reject fail-closed on malformed, oversized, unauthenticated, or unexpected IPC messages.
 - Never accepts raw code, shell commands, AppleScript, or selectors from IPC clients.
+
+DECISIONS.md #52: when a client disconnects, the session is detached at once (no I/O) and its worker and microphone
+are stopped on a separate thread, worker first, so a hang in either can never stop the accept loop from taking the
+next connection, and nothing the microphone does can keep the worker alive.
 """
 
 import json
@@ -68,6 +72,7 @@ class VoiceAutomationService:
         self.voice = None                                   # services.stt.voice_input.VoiceInput, whisper sessions only
         self.voice_factory = _make_voice_input
         self.engine = None                                  # DECISIONS.md #35: one whisper model per service process
+        self.spawn_cleanup = lambda fn: threading.Thread(target=fn, daemon=True, name="session-cleanup").start()
 
     # --- push-to-talk voice input (DECISIONS.md #29-#33) ---
 
@@ -88,9 +93,11 @@ class VoiceAutomationService:
         if voice is not None:
             voice.close()
 
-    def run_voice_command(self, text: str) -> Dict[str, Any]:
-        """A push-to-talk transcript takes exactly the browser's COMMAND path (identity, router, gate, audit)."""
-        if self.active_session_id is None:
+    def run_voice_command(self, text: str, session_id: Optional[str] = None) -> Dict[str, Any]:
+        """A push-to-talk transcript takes exactly the browser's COMMAND path (identity, router, gate, audit).
+        `session_id` is the session the voice input was opened for: a late utterance from a closed session never
+        runs in the next one."""
+        if self.active_session_id is None or (session_id is not None and session_id != self.active_session_id):
             return {"status": "ERROR", "error": "INVALID_SESSION"}
         raw = json.dumps({"op": "COMMAND", "session_id": self.active_session_id, "transcript": text,
                           "request_id": f"ptt-{uuid.uuid4().hex[:12]}"}).encode("utf-8")
@@ -124,14 +131,42 @@ class VoiceAutomationService:
             set_runtime(self.runtime)
 
     def stop_runtime(self) -> None:
-        if self.worker is not None:
-            try:
-                self.worker.stop()
-            except Exception:
-                pass
+        self._stop_worker(self._detach_runtime())
+
+    def _detach_runtime(self) -> Optional[ComputerControlWorker]:
+        worker = self.worker
+        if worker is not None:
             self.worker = None
             self.runtime = None
             set_runtime(None)
+        return worker
+
+    @staticmethod
+    def _stop_worker(worker: Optional[ComputerControlWorker]) -> None:
+        if worker is not None:
+            try:
+                worker.stop()                               # bounded by the worker's own stop timeouts
+            except Exception:
+                pass
+
+    # --- session teardown (DECISIONS.md #52) ---
+
+    def _detach_session(self) -> Tuple[Any, Optional[ComputerControlWorker]]:
+        """Take the session's voice input and worker off the service without stopping them (no I/O, cannot hang)."""
+        voice, self.voice = self.voice, None
+        self.active_session_id = None
+        return voice, self._detach_runtime()
+
+    def _cleanup_session(self, voice: Any, worker: Optional[ComputerControlWorker]) -> None:
+        """Stop a detached session: the worker first, so a hung microphone can never leave it running."""
+        try:
+            self._stop_worker(worker)
+        finally:
+            if voice is not None:
+                try:
+                    voice.close()                           # the microphone stop is itself bounded (capture.py)
+                except Exception:
+                    logger.warning("Voice input close failed")
 
     def handle_message(self, raw_data: bytes, authenticated: bool, source: str = "ipc") -> Tuple[Dict[str, Any], bool]:
         """
@@ -326,9 +361,7 @@ class VoiceAutomationService:
             }, True
 
         elif op == "STOP":
-            self._close_voice()
-            self.active_session_id = None
-            self.stop_runtime()
+            self._cleanup_session(*self._detach_session())
             emit_event("SESSION_RESET", f"Voice automation session stopped: {session_id}", request_id=request_id, session_id=session_id)
             emit_event("VOICE_STATE_CHANGED", "Voice automation state changed: ACTIVE -> INACTIVE", request_id=request_id, session_id=session_id)
             return {"status": "OK", "request_id": request_id, "session_id": session_id, "action_outcome": "SESSION_STOPPED"}, True
@@ -337,10 +370,14 @@ class VoiceAutomationService:
             return {"status": "ERROR", "request_id": request_id, "error": "UNKNOWN_OPERATION"}, True
 
     def on_disconnect(self) -> None:
-        """Clean up active session state when client disconnects."""
-        self._close_voice()
-        self.active_session_id = None
-        self.stop_runtime()
+        """Clean up active session state when client disconnects (synchronously; the server uses the async form)."""
+        self._cleanup_session(*self._detach_session())
+
+    def _on_disconnect_async(self) -> None:
+        """Detach now, stop off the accept thread: the next client is accepted even if a stop hangs (#52)."""
+        voice, worker = self._detach_session()
+        if voice is not None or worker is not None:
+            self.spawn_cleanup(lambda: self._cleanup_session(voice, worker))
 
     def run_server(self, stop_event=None) -> None:
         if os.path.exists(self.socket_path):
@@ -387,7 +424,7 @@ class VoiceAutomationService:
                             continue
                         except Exception:
                             break
-                    self.on_disconnect()
+                    self._on_disconnect_async()
         finally:
             try:
                 server_sock.close()
@@ -409,7 +446,9 @@ def _make_voice_input(service: "VoiceAutomationService", settings):
     from services.stt.voice_input import VoiceInput
     if service.engine is None:                              # DECISIONS.md #35: loaded once, kept across sessions
         service.engine = WhisperEngine()
-    return VoiceInput(service.engine, SessionMic(), PushToTalk(settings.ptt_mode), service.run_voice_command,
+    session_id = service.active_session_id
+    return VoiceInput(service.engine, SessionMic(), PushToTalk(settings.ptt_mode),
+                      lambda text: service.run_voice_command(text, session_id),
                       is_busy=service._command_lock.locked, feedback=Feedback(voice=settings.tts_voice),
                       on_question_spoken=service.confirm_question_spoken)
 

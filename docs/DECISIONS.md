@@ -821,3 +821,28 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   file lost tests.
 - **Tests:** `tests/test_tts_feedback.py` (21; dropping `-v` or the playback wait fails 2). Suite 2416 passed.
 - **Status:** IMPLEMENTED and TESTED; the owner confirms audibility live.
+
+### 52. A client disconnect must never block the accept loop; the microphone stop is bounded
+
+- **Cause (live, 8 Dec, service pid 40484):** Safari reported "voice automation service unavailable" although the
+  service and `main.py` were both running. The previous `main.py` had disconnected during a whisper session; the
+  service's only thread ran disconnect cleanup and hung in CoreAudio stopping the session microphone
+  (`sample`: `AudioOutputUnitStop` -> `HALC_ShellDevice::StopIOProc`). It never returned to `accept()`, five
+  newer connections filled the `listen(5)` backlog (each holding an unanswered AUTH), and further connects were
+  refused. The worker was never stopped because its stop came after the hung microphone close.
+- **Owner ruling, implemented:**
+  1. **Off the accept thread:** on disconnect the session (voice input, worker, runtime, session id) is detached at
+     once with no I/O, and stopped on a separate `session-cleanup` thread; the accept loop goes straight back to
+     `accept()`. An explicit STOP still stops synchronously (bounded, below).
+  2. **Bounded microphone stop:** `SessionMic.close()` runs `stream.stop(); stream.close()` on its own thread and
+     waits at most 2 s; on a hang it logs `MIC_STOP_TIMEOUT after_ms=2000` and abandons the stream.
+  3. **The worker always stops:** cleanup stops the worker first and closes the voice input in a `finally`, so
+     neither a hung nor a failing microphone can leave the worker running (the worker's own stop is bounded by its
+     5 s timeouts).
+  4. **Session binding (needed by 1):** a push-to-talk voice input runs commands only for the session it was opened
+     for; a late utterance from a detached session is `INVALID_SESSION`, never a command in the next session.
+- **Known limit:** an abandoned stream may leave CoreAudio wedged, so the next session's microphone open could
+  still fail or hang. Not observed yet; the live reproduction below is the check.
+- **Tests:** `tests/test_session_teardown.py` (11; all 11 fail on the previous code, the two socket tests with the
+  live symptom: the next client's AUTH reply times out). Suite 2427 passed (was 2416).
+- **Status:** IMPLEMENTED and TESTED; the owner reproduces it live (start a session, restart `main.py`, Start again).
