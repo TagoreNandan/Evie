@@ -208,7 +208,7 @@ class TestEndToEndVoiceDispatchPipeline(unittest.TestCase):
         self.assertEqual(res4["ask_reason"], "CONTROL_NOT_FOUND")
         self.assertEqual(
             reply_for(res4),
-            "I couldn't find that control. Which button should I click?"
+            "I couldn't find that control in Safari. Which button should I click?"      # DECISIONS.md #53
         )
         self.assertLess(t4_duration, 1.0)
 

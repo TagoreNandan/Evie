@@ -846,3 +846,33 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
 - **Tests:** `tests/test_session_teardown.py` (11; all 11 fail on the previous code, the two socket tests with the
   live symptom: the next client's AUTH reply times out). Suite 2427 passed (was 2416).
 - **Status:** IMPLEMENTED and TESTED; the owner reproduces it live (start a session, restart `main.py`, Start again).
+
+### 53. A not-found reply names the searched app; CANDIDATES logs it; the live script gets a step 0
+
+- **Cause (live #50 run, 8 Dec, rows 1339-1343):** the first five push-to-talk commands ("click one/two/four",
+  repeated) were captured and decoded (`STT OK`, 530-830 ms audio) and parsed as clicks, but Finder was frontmost
+  (`com.apple.finder`, 20 controls; Calculator from row 1344, 32 controls). Evie observes only the frontmost app and
+  proposes a number only when it is on screen, so each was `CHOOSER_ASK:CONTROL_NOT_FOUND`. Each reply was spoken
+  (`SAY`), but "I couldn't find that control" did not say where Evie looked, and the owner heard no useful response.
+- **Rescore (`docs/live_scripts/score_propose_and_confirm.py`, content- and order-aligned):** rows 1339-1366 pass
+  steps 2-10 (9/10; step 1 never re-run in Calculator); the step 1 re-run, rows 1367-1368 (ASK, then CLICK one
+  verified), passes. **#50 live: 10/10 steps across the two ranges**, no click on six, seven or eight, no number
+  clicked without a question. The step 8 browser yes was refused as `BROWSER_INPUT_DISABLED` (service.out). The
+  first scorer took only a lower bound (`id > B_STEP`; 6 scored weeks of old rows, 0/10) and matched by position
+  (one retry shifted every later step, 6/10 on tonight's rows). Row 1336 (CLICK seven) is from the 7 Dec run, as #51
+  explains, not this one.
+- **Owner ruling, implemented:**
+  1. **Reply:** `CONTROL_NOT_FOUND` / `TARGET_NOT_FOUND` questions say "I couldn't find that control in <app>. Which
+     button should I click?", and the blocked reply "I can't see a control with that name in <app>, so I did
+     nothing." `<app>` is the observed app's own name (`spoken_app_name`: printable characters, whitespace
+     collapsed, at most 40 characters; no name means the old wording). It travels in the summary as
+     `searched_app` for the spoken reply only; it is not written to the audit table or service.out.
+  2. **Log:** `3 CANDIDATES targets=N app=<bundle id>` (the bundle id the audit table already stores).
+  3. **Live script:** committed as `docs/live_scripts/propose_and_confirm.md` with a step 0 (put the target app in
+     front, check `com.apple.calculator`, then watch `app=` in service.out). Step 9 now says "within 15 s" of step
+     8's question: on 8 Dec the pending eight was 59 s old, so it showed a later command clears a stale proposal,
+     not one inside its window.
+- **Expectation change:** `tests/test_e2e_voice_dispatch.py` expected the generic not-found question; it now expects
+  the app name ("in Safari", the name that fixture's app reports).
+- **Tests:** `tests/test_searched_app.py` (24; 20 fail on the previous code). Suite 2451 passed (was 2427).
+- **Status:** IMPLEMENTED and TESTED; not rebuilt or run live.

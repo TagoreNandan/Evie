@@ -317,7 +317,8 @@ class VoiceAutomationService:
 
             if final_state in ("ASKING", "CLARIFICATION_NEEDED") or is_unresolved:
                 ask_reason = summary.get("confirm_question") or \
-                    computer_control_router.question_for(ask_code or summary.get("ask_reason"))
+                    computer_control_router.question_for(ask_code or summary.get("ask_reason"),
+                                                         summary.get("searched_app"))          # #53
                 outcome_status = "CLARIFICATION_NEEDED" if (final_state == "CLARIFICATION_NEEDED" or is_unresolved) else "ASKING"
                 emit_event("CLARIFICATION_NEEDED", f"Clarification requested: {reason_code(ask_code or summary.get('ask_reason'))}", request_id=request_id, session_id=session_id)
                 try:

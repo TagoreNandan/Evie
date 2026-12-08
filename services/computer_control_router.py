@@ -231,10 +231,13 @@ def reply_for(summary: Dict[str, Any]) -> str:
     if state == "DONE_VERIFIED" or (state == "DONE_UNVERIFIED" and summary.get("actions")):
         return "Done."
     if state in ("ASKING", "CLARIFICATION_NEEDED"):
-        return question_for(summary.get("ask_reason"))
+        return question_for(summary.get("ask_reason"), summary.get("searched_app"))
     if state == "CANCELLED":
         return "Stopped."
     reason = summary.get("stop_reason") or ""
+    app = summary.get("searched_app")
+    if app and "CONTROL_NOT_FOUND" in reason:                   # DECISIONS.md #53
+        return f"I can't see a control with that name in {app}, so I did nothing."
     for code, text in _BLOCKED_REPLIES:
         if code in reason:
             return text
@@ -261,8 +264,29 @@ _ASK_QUESTIONS = {
 }
 
 
-def question_for(ask_reason: Optional[str]) -> str:
-    """A spoken clarification for an ASK reason code (content-free)."""
+# DECISIONS.md #53: a "not found" reply names the app that was searched, so a wrong app in front is audible.
+_NOT_FOUND_IN_APP = {
+    "CONTROL_NOT_FOUND": "I couldn't find that control in {app}. Which button should I click?",
+    "TARGET_NOT_FOUND": "I couldn't find that control in {app}. Which button should I click?",
+}
+_APP_NAME_MAX = 40
+
+
+def spoken_app_name(app) -> Optional[str]:
+    """The observed app's display name for a spoken reply (the app's own name, never a control label or screen
+    text): printable characters only, collapsed and capped. None when the app reports no name."""
+    name = getattr(app, "name", None)
+    if not isinstance(name, str):
+        return None
+    name = "".join(" " if ch.isspace() else ch for ch in name if ch.isprintable() or ch.isspace())
+    name = " ".join(name.split())[:_APP_NAME_MAX].strip()
+    return name or None
+
+
+def question_for(ask_reason: Optional[str], app: Optional[str] = None) -> str:
+    """A spoken clarification for an ASK reason code (content-free apart from the searched app's name, #53)."""
+    if app and (ask_reason or "") in _NOT_FOUND_IN_APP:
+        return _NOT_FOUND_IN_APP[ask_reason].format(app=app)
     return _ASK_QUESTIONS.get(ask_reason or "", "I need more detail before I do that.")
 
 
@@ -525,7 +549,7 @@ class ComputerControlRuntime:
         return summary
 
     def _session(self, cmd_text: str, obs0, observe_bundle: str, installed, session_chooser) -> Dict[str, Any]:
-        print(f"3 CANDIDATES targets={len(obs0.targets)}", flush=True)
+        print(f"3 CANDIDATES targets={len(obs0.targets)} app={obs0.app.bundle_id}", flush=True)   # #53
         allowed = derive_allowed_apps(cmd_text, obs0.frontmost, obs0.running_apps, installed_apps=installed) or frozenset({obs0.app.bundle_id})
         session = ComputerControlSession(f"cc-{uuid.uuid4().hex[:12]}", cmd_text, allowed, clock=self.clock, installed_apps=installed)
         try:
@@ -570,7 +594,8 @@ class ComputerControlRuntime:
             "actions": [{"op": s.op.value, "status": s.status.value if s.status else None,
                          "verification": s.verification, "reason": s.reason, "gate": s.gate,
                          **{k: s.evidence[k] for k in SUMMARY_EVIDENCE if k in s.evidence}} for s in result.steps],
-            "audit_failures": orchestrator.audit_failures}
+            "audit_failures": orchestrator.audit_failures,
+            "searched_app": spoken_app_name(obs0.app)}                   # DECISIONS.md #53: spoken, never logged
 
     def _act(self, request, utterance, allowed_apps):
         return self.worker.act(request, utterance=utterance, allowed_apps=allowed_apps)
