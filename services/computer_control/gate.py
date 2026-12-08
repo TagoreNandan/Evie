@@ -1,10 +1,11 @@
 """
 Code-owned computer-control safety gate (docs/07_Computer_Control.md Section 12).
 
-The model may propose; this module decides. In CC-1a only LOW-risk, enabled, validated
-actions inside the session's allowed-app scope are ALLOWed. MEDIUM and HIGH are blocked,
-secure fields / Evie itself / no-observation apps are FORBIDDEN, and activating an app outside
-the allowed scope needs ASK. The allowed scope is derived only from the user's utterance and
+The model may propose; this module decides. LOW-risk, enabled, validated actions inside the
+session's allowed-app scope are ALLOWed. MEDIUM-risk clicks (send, delete, a settings change;
+DECISIONS.md #54) ASK "Do you want me to ...?" and are ALLOWed only on a push-to-talk "yes"
+(`confirmed=True`); other MEDIUM and all HIGH are blocked; secure fields / Evie itself /
+no-observation apps are FORBIDDEN, and activating an app outside the allowed scope needs ASK. The allowed scope is derived only from the user's utterance and
 the frontmost app at session start (derive_allowed_apps) - never from screen text.
 """
 
@@ -42,18 +43,30 @@ NO_OBSERVE_BUNDLES = frozenset({
     "com.agilebits.onepassword7", "com.bitwarden.desktop", "com.lastpass.LastPass",
 })
 
-# Observation allowed, every action HIGH: Terminal-class apps, Mail, Messages, WhatsApp, System Settings.
+# Observation allowed, every action HIGH: Terminal-class apps, Messages, WhatsApp. (Mail left this list and System
+# Settings moved to CONFIRM_BUNDLES by DECISIONS.md #54.)
 RESTRICTED_BUNDLES = frozenset({
     "com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.mitchellh.ghostty",
-    "com.apple.mail", "com.apple.MobileSMS", "net.whatsapp.WhatsApp", "desktop.WhatsApp",
-    "com.apple.systempreferences",
+    "com.apple.MobileSMS", "net.whatsapp.WhatsApp", "desktop.WhatsApp",
 })
 
+# DECISIONS.md #54: a click in a settings app is a settings change (MEDIUM, confirmable). Activating, quitting,
+# scrolling and copying there stay LOW; every other action there stays HIGH (RESTRICTED_APP).
+CONFIRM_BUNDLES = frozenset({"com.apple.systempreferences"})
+_FREE_IN_CONFIRM_BUNDLES = frozenset({Op.ACTIVATE_APP, Op.QUIT_APP, Op.SCROLL, Op.SCROLL_ELEMENT, Op.COPY_SELECTION})
+
+# DECISIONS.md #54: send and delete labels are MEDIUM and confirmable on a click; the rest stay HIGH and refused.
+CONFIRM_LEXICON = {"send": "SEND", "delete": "DELETE", "remove": "DELETE", "trash": "DELETE"}
 DESTRUCTIVE_LEXICON = (
-    "send", "delete", "remove", "trash", "buy", "pay", "purchase", "submit", "sign in", "log in",
+    "buy", "pay", "purchase", "submit", "sign in", "log in",
     "allow", "install", "erase", "confirm", "unsubscribe", "share", "post",
+    "empty trash", "delete immediately", "delete permanently",      # #54: irreversible deletes stay HIGH
 )
 _DESTRUCTIVE = re.compile(r"\b(" + "|".join(re.escape(w) for w in DESTRUCTIVE_LEXICON) + r")\b")
+_CONFIRMABLE_WORD = re.compile(r"\b(" + "|".join(re.escape(w) for w in CONFIRM_LEXICON) + r")\b")
+_LABEL_OPS = (Op.PRESS, Op.CLICK_ELEMENT, Op.MENU_ITEM_SELECT, Op.SELECT_ELEMENT)
+CONFIRMABLE_OPS = frozenset({Op.PRESS, Op.CLICK_ELEMENT})     # one target, no arguments: replayable after "yes"
+CONFIRM_PREFIX, CONFIRMED_PREFIX = "CONFIRM_MEDIUM:", "CONFIRMED:"
 
 # Operations whose effect is routed through the app's main document (e.g. format bar), or which
 # edit a document, need the target window to be the app's main window (wrong-document guard).
@@ -69,6 +82,7 @@ _MAIN_WINDOW_OPS = frozenset({
 class GatePolicy:
     no_observe_bundles: FrozenSet[str] = NO_OBSERVE_BUNDLES
     restricted_bundles: FrozenSet[str] = RESTRICTED_BUNDLES
+    confirm_bundles: FrozenSet[str] = CONFIRM_BUNDLES
     evie_bundle_ids: FrozenSet[str] = frozenset()
     evie_pids: FrozenSet[int] = frozenset()
     evie_title_hashes: FrozenSet[str] = field(default_factory=lambda: frozenset({title_hash(EVIE_UI_TITLE)}))
@@ -108,7 +122,20 @@ def _identifier_words(target) -> str:
     return normalize(re.sub(r"(?<=[a-z0-9])(?=[A-Z])|[_\-.]", " ", ident)) or ""
 
 
-def evaluate(ctx: GateContext, policy: GatePolicy = DEFAULT_POLICY) -> GateDecision:
+def medium_kind(ctx: GateContext, policy: GatePolicy = DEFAULT_POLICY) -> Optional[str]:
+    """SEND / DELETE / SETTINGS when this action is a confirmable MEDIUM one (DECISIONS.md #54), else None."""
+    target = ctx.target.target if ctx.target is not None else None
+    if ctx.op not in CONFIRMABLE_OPS or target is None:
+        return None
+    m = _CONFIRMABLE_WORD.search(normalize(target.label) or "") or _CONFIRMABLE_WORD.search(_identifier_words(target))
+    if m:
+        return CONFIRM_LEXICON[m.group(1)]
+    return "SETTINGS" if ctx.app.bundle_id in policy.confirm_bundles else None
+
+
+def evaluate(ctx: GateContext, policy: GatePolicy = DEFAULT_POLICY, confirmed: bool = False) -> GateDecision:
+    """`confirmed` is True only for the one action the user approved with a push-to-talk "yes" (DECISIONS.md #54);
+    it turns that action's MEDIUM ASK into an ALLOW and changes nothing else."""
     definition = get_definition(ctx.op)
     target = ctx.target.target if ctx.target is not None else None
 
@@ -132,7 +159,16 @@ def evaluate(ctx: GateContext, policy: GatePolicy = DEFAULT_POLICY) -> GateDecis
             _DESTRUCTIVE.search(normalize(target.label) or "") or _DESTRUCTIVE.search(_identifier_words(target))):
         return _block(RiskLevel.HIGH, "DESTRUCTIVE_LABEL")
 
-    # MEDIUM and above are blocked in CC-1a
+    # MEDIUM, confirmable (#54): send/delete labels on a click, and clicks in a settings app. Not confirmable: the
+    # same labels on other ops, and any other action in a settings app.
+    medium = medium_kind(ctx, policy)
+    if medium is None and target is not None and ctx.op in _LABEL_OPS and (
+            _CONFIRMABLE_WORD.search(normalize(target.label) or "") or _CONFIRMABLE_WORD.search(_identifier_words(target))):
+        return _block(RiskLevel.HIGH, "DESTRUCTIVE_LABEL")
+    if medium is None and ctx.app.bundle_id in policy.confirm_bundles and ctx.op not in _FREE_IN_CONFIRM_BUNDLES:
+        return _block(RiskLevel.HIGH, "RESTRICTED_APP")
+
+    # MEDIUM and above ops are blocked
     if definition.risk is not RiskLevel.LOW:
         return _block(definition.risk, f"{definition.risk.value}_BLOCKED")
 
@@ -155,6 +191,10 @@ def evaluate(ctx: GateContext, policy: GatePolicy = DEFAULT_POLICY) -> GateDecis
     if scope_bundle not in ctx.allowed_apps:
         return _decision(GateOutcome.ASK, RiskLevel.LOW, "OUTSIDE_ALLOWED_APPS")
 
+    if medium is not None:                                       # last: every other check has passed
+        if confirmed:
+            return _decision(GateOutcome.ALLOW, RiskLevel.MEDIUM, CONFIRMED_PREFIX + medium)
+        return _decision(GateOutcome.ASK, RiskLevel.MEDIUM, CONFIRM_PREFIX + medium)
     return _decision(GateOutcome.ALLOW, RiskLevel.LOW, "LOW_ALLOWED")
 
 

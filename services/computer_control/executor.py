@@ -240,7 +240,8 @@ def execute_action(request: ActionRequest, *, utterance: str, allowed_apps: Froz
                         target_label=target.label if target.role != "AXTextArea" else None)
 
         # --- the gate stays authoritative inside the worker ---
-        gate = evaluate(context_for(request.op, request.args, request.target, obs, allowed_apps), policy)
+        gate = evaluate(context_for(request.op, request.args, request.target, obs, allowed_apps), policy,
+                        confirmed=request.risk_confirmed)                     # DECISIONS.md #54
         evidence["gate"] = f"{gate.outcome.value}:{gate.risk.value}:{gate.reason}"
         _check(gate.outcome is not GateOutcome.ASK, ActionStatus.BLOCKED, f"ASK:{gate.reason}")
         _check(gate.outcome is GateOutcome.ALLOW, ActionStatus.BLOCKED, gate.reason)

@@ -805,8 +805,10 @@ class GateDecision(_Strict):
 
     @model_validator(mode="after")
     def _only_low_is_allowed(self):
-        if self.outcome is GateOutcome.ALLOW and self.risk is not RiskLevel.LOW:
-            raise ValueError("only LOW risk can be allowed in CC-1a")
+        # DECISIONS.md #54: MEDIUM is allowed only as a confirmed action ("CONFIRMED:<kind>"); HIGH never.
+        confirmed_medium = self.risk is RiskLevel.MEDIUM and self.reason.startswith("CONFIRMED:")
+        if self.outcome is GateOutcome.ALLOW and self.risk is not RiskLevel.LOW and not confirmed_medium:
+            raise ValueError("only LOW risk, or a confirmed MEDIUM action, can be allowed")
         return self
 
 
@@ -826,6 +828,13 @@ class ActionRequest(_Strict):
     gate: GateDecision
     cancel_epoch: int = Field(..., ge=0)
     timeout_s: float = Field(..., gt=MIN_ACTION_TIMEOUT_S, le=60)
+    risk_confirmed: bool = False          # DECISIONS.md #54: the user said "yes" to this MEDIUM action
+
+    @model_validator(mode="after")
+    def _confirmed_iff_medium(self):
+        if self.risk_confirmed != (self.gate.allowed and self.gate.risk is RiskLevel.MEDIUM):
+            raise ValueError("risk_confirmed must accompany exactly a confirmed MEDIUM gate decision")
+        return self
 
     @model_validator(mode="before")
     @classmethod

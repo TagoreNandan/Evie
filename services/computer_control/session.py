@@ -29,7 +29,7 @@ from services.computer_control.chooser import (
     ValidatedAction,
     validate_decision,
 )
-from services.computer_control.gate import DEFAULT_POLICY, GatePolicy, context_for, evaluate
+from services.computer_control.gate import CONFIRM_PREFIX, DEFAULT_POLICY, GatePolicy, context_for, evaluate
 from services.computer_control.models import (
     MIN_ACTION_TIMEOUT_S,
     ActionRequest,
@@ -40,6 +40,7 @@ from services.computer_control.models import (
     Observation,
     Op,
     PermissionStatus,
+    RiskLevel,
     SettleStatus,
     _Strict,
 )
@@ -113,12 +114,16 @@ class ComputerControlSession:
     def __init__(self, session_id: str, utterance: str, allowed_apps: FrozenSet[str], *, clock: Clock,
                  limits: SessionLimits = SessionLimits(), policy: GatePolicy = DEFAULT_POLICY,
                  goal_check: Optional[GoalCheck] = None, daily_cap_ok: Callable[[], bool] = lambda: True,
-                 installed_apps: Sequence[Any] = ()):
+                 installed_apps: Sequence[Any] = (), risk_confirmed: bool = False):
         if not session_id or not utterance or not allowed_apps:
             raise ValueError("session_id, utterance and allowed_apps are required")
         self.session_id = session_id
         self.utterance = utterance
         self.allowed_apps: FrozenSet[str] = frozenset(allowed_apps)   # fixed for the session's lifetime
+        # DECISIONS.md #54: a session started by a push-to-talk "yes" may run its one MEDIUM action; a MEDIUM ASK
+        # records what was asked about (op and target) for the router's confirm window.
+        self.risk_confirmed = risk_confirmed
+        self.risk_proposal: Optional[Tuple[Op, Any]] = None
         self.clock = clock
         self.limits = limits
         self.policy = policy
@@ -373,12 +378,15 @@ class ComputerControlSession:
             return None
 
         self._to(SessionState.GATING, "gate", op=action.op)
-        gate = evaluate(context_for(action.op, action.args, target, obs, self.allowed_apps), self.policy)
+        gate = evaluate(context_for(action.op, action.args, target, obs, self.allowed_apps), self.policy,
+                        confirmed=self.risk_confirmed)
         if gate.outcome is GateOutcome.BLOCK:
             self._to(SessionState.BLOCKED, "gate", f"{gate.risk.value}:{gate.reason}", op=action.op)
             return None
         if gate.outcome is GateOutcome.ASK:
             self.ask_reason = gate.reason[:64] if gate.reason else None
+            if gate.reason.startswith(CONFIRM_PREFIX) and target is not None:
+                self.risk_proposal = (action.op, target.target)
             self._to(SessionState.ASKING, "gate", gate.reason, op=action.op)
             return None
 
@@ -388,6 +396,7 @@ class ComputerControlSession:
             session_id=self.session_id, step=self.attempts + 1, op=action.op, target=target, args=action.args,
             obs_id=obs.obs_id, gate=gate, cancel_epoch=self.cancel_epoch,
             timeout_s=self.limits.cold_activate_timeout_s if cold_launch else self.limits.per_action_timeout_s,
+            risk_confirmed=gate.allowed and gate.risk is RiskLevel.MEDIUM,
         )
         self.pending = request
         self._failure_candidate = key

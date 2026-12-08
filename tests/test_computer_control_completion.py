@@ -147,7 +147,7 @@ def test_destructive_label_click_is_blocked_by_the_gate_not_the_grammar():
     from services.computer_control.gate import context_for, evaluate
     obs = observation((TEXT_AREA, delete), obs_id="c1")
     t = ResolvedTarget(target=obs.targets[1], method=ResolutionMethod.ORDINAL, obs_id="c1")
-    assert evaluate(context_for(Op.CLICK_ELEMENT, ClickElementArgs(), t, obs, SCOPE)).reason == "DESTRUCTIVE_LABEL"
+    assert evaluate(context_for(Op.CLICK_ELEMENT, ClickElementArgs(), t, obs, SCOPE)).reason == "CONFIRM_MEDIUM:DELETE"  # #54
 
 
 # --- 2. generic click: executor verification ---
@@ -468,7 +468,7 @@ def test_identifier_named_destructive_control_is_blocked_by_the_gate():
     obs = _calc_obs()
     d = choose("click delete", obs).decision
     t = ResolvedTarget(target=obs.targets[d.target_index], method=ResolutionMethod.ORDINAL, obs_id="k1")
-    assert evaluate(context_for(Op.CLICK_ELEMENT, ClickElementArgs(), t, obs, SCOPE)).reason == "DESTRUCTIVE_LABEL"
+    assert evaluate(context_for(Op.CLICK_ELEMENT, ClickElementArgs(), t, obs, SCOPE)).reason == "CONFIRM_MEDIUM:DELETE"  # #54
 
 
 def test_a_second_non_main_window_does_not_make_the_main_window_target_ambiguous():

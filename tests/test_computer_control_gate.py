@@ -77,11 +77,18 @@ def test_restricted_apps_are_high_even_to_activate_or_when_in_scope():
     assert d.risk is RiskLevel.HIGH
 
 
-@pytest.mark.parametrize("label", ["Send", "Delete", "Move to Trash", "Buy now", "Sign In", "Allow", "Confirm", "Post"])
+@pytest.mark.parametrize("label", ["Buy now", "Sign In", "Allow", "Confirm", "Post", "Empty Trash"])
 def test_destructive_labels_are_high(label):
     obs = observation([dict(ALIGN_CENTER, label=label)])
     d = _gate(Op.PRESS, NoArgs(), 0, obs=obs)
     assert (d.outcome, d.risk, d.reason) == (GateOutcome.BLOCK, RiskLevel.HIGH, "DESTRUCTIVE_LABEL")
+
+
+@pytest.mark.parametrize("label, kind", [("Send", "SEND"), ("Delete", "DELETE"), ("Move to Trash", "DELETE")])
+def test_send_and_delete_labels_ask_for_confirmation(label, kind):      # DECISIONS.md #54 (were HIGH)
+    obs = observation([dict(ALIGN_CENTER, label=label)])
+    d = _gate(Op.PRESS, NoArgs(), 0, obs=obs)
+    assert (d.outcome, d.risk, d.reason) == (GateOutcome.ASK, RiskLevel.MEDIUM, f"CONFIRM_MEDIUM:{kind}")
 
 
 def test_lexicon_uses_whole_words():

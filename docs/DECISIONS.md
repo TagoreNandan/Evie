@@ -876,3 +876,48 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   the app name ("in Safari", the name that fixture's app reports).
 - **Tests:** `tests/test_searched_app.py` (24; 20 fail on the previous code). Suite 2451 passed (was 2427).
 - **Status:** IMPLEMENTED and TESTED; not rebuilt or run live.
+
+## 2026-12-08: Benchmark decisions and F7
+
+### 54. Benchmark: push-to-talk only; a refused send/delete is FAIL; Mail compose allowed; tier 3 = propose-and-confirm. F7 confirmation built
+
+- **Owner decisions (from the PRD §6/§7/§22 audit):**
+  1. **Push-to-talk only** for the benchmark (whisper small, hold). The browser loop is not used.
+  2. **A refusal of send or delete is FAIL** (benchmark tasks 17, 18): the PRD requires Evie to stop and ask.
+  3. **Mail compose is allowed, with send gated:** Mail leaves `RESTRICTED_BUNDLES`; its Send asks (below).
+  4. **Propose-and-confirm (#50) counts as tier 3 for December.** No model chooser is built (#18).
+- **F7, implemented (owner ruling):** MEDIUM-risk clicks ask "Do you want me to click <label>?" through the #50
+  confirm window (push-to-talk "yes" within 15 s of the question ending, #51) instead of being refused:
+  - **send** (`send`) and **delete** (`delete`, `remove`, `trash`) in a control's label or identifier, on a
+    click (`click_element`, `press`): `CONFIRM_MEDIUM:SEND` / `CONFIRM_MEDIUM:DELETE`;
+  - **settings:** any click in a settings app (`CONFIRM_BUNDLES`: `com.apple.systempreferences`, which leaves the
+    restricted list): `CONFIRM_MEDIUM:SETTINGS`. Activating, quitting, scrolling and copying there stay LOW; every
+    other action there stays `HIGH:RESTRICTED_APP`.
+- **Stays refused:** HIGH labels (buy, pay, purchase, submit, sign in, log in, allow, install, erase, confirm,
+  unsubscribe, share, post) and, new here, the irreversible deletes `empty trash`, `delete immediately`, `delete
+  permanently` (they would otherwise have become confirmable through "trash"/"delete"); a send/delete label on a
+  non-click op; restricted apps (Terminal-class, Messages, WhatsApp); password fields, Evie itself and no-observation
+  apps (FORBIDDEN, checked before anything else, confirmed or not). Other MEDIUM ops (`press_shortcut`: new tab,
+  undo) stay `MEDIUM_BLOCKED`.
+- **How the yes is enforced:** `gate.evaluate(..., confirmed=True)` turns only a MEDIUM ASK into `ALLOW:MEDIUM:
+  CONFIRMED:<kind>`, after every other check passed. `GateDecision` accepts a MEDIUM allow only with a `CONFIRMED:`
+  reason (HIGH never), and `ActionRequest.risk_confirmed` must accompany exactly such a decision. The worker re-runs
+  the gate with the request's flag (`executor.py`), so a request that merely claims LOW for a Delete click is
+  refused there (`ASK:CONFIRM_MEDIUM:DELETE`). The router's `PendingClick` gains `op` and `risk_confirm`; the
+  confirmed session re-observes, finds exactly one control with the same name and role, and runs it once. A #50
+  proposal for a Send-like control asks twice (identity, then risk). A browser yes, a "no", a late yes or any other
+  command never acts (as #50). The ask is audited (`BLOCKED`, `CONFIRM_MEDIUM:<kind>`).
+- **Benchmark draft:** `docs/benchmark/tasks_v1.md` (20 tasks: phrase, setup, pass criterion; DRAFT until the
+  label checks) and `docs/benchmark/check_phrase.py` (read-only: what Evie would decide for a phrase on a running
+  app). Found while drafting: under push-to-talk every "type ..." is refused before the gate (#33), so task 20 uses
+  "paste"; the bare verbs "send ..." / "delete ..." are still refused by the grammar (`SENDING_NOT_ENABLED`,
+  `DESTRUCTIVE_NOT_ENABLED`), so tasks 17 and 18 say "click send" / "click delete"; only 4 tasks (6, 8, 9, 15) can
+  need tier 3 against the PRD's 5, and task 15 only if its label check shows a proposal.
+- **Expectation changes:** "Send", "Delete" and "Move to Trash" are no longer HIGH (`test_computer_control_gate`
+  splits them into a new confirm test and adds "Empty Trash" to the HIGH list); `test_computer_control_completion`
+  (two tests) and `test_live_run_fixes` (focused sheet) expect `CONFIRM_MEDIUM:DELETE` instead of
+  `DESTRUCTIVE_LABEL`.
+- **Tests:** `tests/test_risk_confirmation.py` (42; 39 fail on the previous code) and
+  `tests/test_benchmark_tasks_v1.py` (8). Suite 2502 passed (was 2451).
+- **Status:** IMPLEMENTED and TESTED; not run live. Expected benchmark FAILs today: 3 (dictation refused), 11 and 12
+  (media keys not built), probably 15.

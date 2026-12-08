@@ -171,7 +171,7 @@ def test_gate_allows_a_focused_sheet_and_still_blocks_destructive_labels():
         rt = ResolvedTarget(target=t, method=ResolutionMethod.ORDINAL, obs_id=obs.obs_id)
         return evaluate(context_for(Op.CLICK_ELEMENT, ClickElementArgs(), rt, obs, SCOPE))
     assert gate_for("Cancel").reason == "LOW_ALLOWED"
-    assert gate_for("Delete").reason == "DESTRUCTIVE_LABEL"
+    assert gate_for("Delete").reason == "CONFIRM_MEDIUM:DELETE"                  # #54: asks, no longer refused
     unfocused = obs.model_copy(update={"windows": tuple(
         w.model_copy(update={"is_focused": False}) if w.role == "AXSheet" else w for w in obs.windows)})
     t = unfocused.targets[_idx(unfocused, "AXButton", "Cancel")]

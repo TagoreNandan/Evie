@@ -25,8 +25,8 @@ from dataclasses import dataclass, replace
 
 from services.computer_control.chooser import AppRef, ChooserInput, build_input
 from services.computer_control.chooser_boundary import ChooserOutcome, FastPathChooser, _checked, validate_output
-from services.computer_control.fast_path import FastPathResult, _name, _targets_for, fast_path, proposal_for
-from services.computer_control.gate import derive_allowed_apps
+from services.computer_control.fast_path import FastPathResult, _name, _targets_for, control_name, fast_path, proposal_for
+from services.computer_control.gate import CONFIRM_PREFIX, derive_allowed_apps
 from services.computer_control.models import ActionStatus, Op, normalize_voice_transcript
 from services.computer_control.orchestrator import Orchestrator
 from services.computer_control.session import ActiveSessionSlot, ComputerControlSession, SessionConflict
@@ -272,19 +272,31 @@ _NOT_FOUND_IN_APP = {
 _APP_NAME_MAX = 40
 
 
+def _spoken_text(text: Any, cap: int) -> Optional[str]:
+    """Text for a spoken reply only (never logged): printable characters, whitespace collapsed, capped."""
+    if not isinstance(text, str):
+        return None
+    text = "".join(" " if ch.isspace() else ch for ch in text if ch.isprintable() or ch.isspace())
+    return " ".join(text.split())[:cap].strip() or None
+
+
 def spoken_app_name(app) -> Optional[str]:
     """The observed app's display name for a spoken reply (the app's own name, never a control label or screen
     text): printable characters only, collapsed and capped. None when the app reports no name."""
-    name = getattr(app, "name", None)
-    if not isinstance(name, str):
-        return None
-    name = "".join(" " if ch.isspace() else ch for ch in name if ch.isprintable() or ch.isspace())
-    name = " ".join(name.split())[:_APP_NAME_MAX].strip()
-    return name or None
+    return _spoken_text(getattr(app, "name", None), _APP_NAME_MAX)
+
+
+def risk_question(target) -> str:
+    """DECISIONS.md #54: "Do you want me to click Send?" for a MEDIUM action. The label is the control's own (as
+    #50's "Did you mean X?"), spoken and never logged."""
+    label = _spoken_text(target.label or control_name(target), 60)
+    return f"Do you want me to click {label}?" if label else "Do you want me to click that button?"
 
 
 def question_for(ask_reason: Optional[str], app: Optional[str] = None) -> str:
     """A spoken clarification for an ASK reason code (content-free apart from the searched app's name, #53)."""
+    if (ask_reason or "").startswith(CONFIRM_PREFIX):                   # #54; the label-bearing form is preferred
+        return "Do you want me to do that? Say yes with push-to-talk."
     if app and (ask_reason or "") in _NOT_FOUND_IN_APP:
         return _NOT_FOUND_IN_APP[ask_reason].format(app=app)
     return _ASK_QUESTIONS.get(ask_reason or "", "I need more detail before I do that.")
@@ -320,13 +332,16 @@ NO_PHRASES = frozenset({"no", "nope", "no thanks", "cancel"})
 
 @dataclass(frozen=True)
 class PendingClick:
-    """A click Evie proposed ("Did you mean four?") and will make only on a push-to-talk "yes" before expires_at."""
+    """A click Evie proposed ("Did you mean four?", #50) or a MEDIUM action it asked about ("Do you want me to click
+    Send?", #54), made only on a push-to-talk "yes" before expires_at."""
     app: str            # bundle id of the app it was proposed in
     name: str           # spacing-free control name; the confirmed click must find exactly one actionable match
     role: str
     display: str
     reason: str
     expires_at: float
+    op: Op = Op.CLICK_ELEMENT
+    risk_confirm: bool = False      # #54: the yes approves the MEDIUM risk (the gate then allows that one action)
 
 
 class _ConfirmedChooser:
@@ -342,11 +357,11 @@ class _ConfirmedChooser:
         ci = build_input(u, o, recent, step, 0, allowed_apps)
         if any(r.status == "SUCCESS" for r in recent):
             return _checked("fast_path", {"status": "DONE"}, ci, o, "confirmed")
-        hits = [t for t in _targets_for(ci, Op.CLICK_ELEMENT)
+        hits = [t for t in _targets_for(ci, self.pending.op)
                 if _name(t) == self.pending.name and t.role == self.pending.role]
         if len(hits) != 1:
             return _checked("fast_path", {"status": "BLOCKED", "reason": "CONFIRMED_TARGET_GONE"}, ci, o, "confirmed")
-        raw = {"status": "ACTION", "op": Op.CLICK_ELEMENT.value, "args": {}, "obs_id": ci.obs_id,
+        raw = {"status": "ACTION", "op": self.pending.op.value, "args": {}, "obs_id": ci.obs_id,
                "target_index": hits[0].index}
         checked = validate_output(raw, ci, o)
         if not checked.ok:
@@ -478,7 +493,8 @@ class ComputerControlRuntime:
         pre = self.worker.observe(bundle_id=pending.app)
         if pre.status != "OK" or pre.observation is None:
             return {"status": "OBSERVE_FAILED", "reason": f"{pre.status}:{pre.reason}"}
-        return self._session(f"click {pending.display}", pre.observation, pending.app, [], _ConfirmedChooser(pending))
+        return self._session(f"click {pending.display}", pre.observation, pending.app, [], _ConfirmedChooser(pending),
+                             risk_confirmed=pending.risk_confirm)
 
     def _run_single_command(self, utterance: str, started: float) -> Dict[str, Any]:
         raw_transcript, norm_text = normalize_voice_transcript(utterance)
@@ -548,10 +564,12 @@ class ComputerControlRuntime:
                 summary["confirm_question"] = f"Did you mean {proposal.display}?"
         return summary
 
-    def _session(self, cmd_text: str, obs0, observe_bundle: str, installed, session_chooser) -> Dict[str, Any]:
+    def _session(self, cmd_text: str, obs0, observe_bundle: str, installed, session_chooser,
+                 risk_confirmed: bool = False) -> Dict[str, Any]:
         print(f"3 CANDIDATES targets={len(obs0.targets)} app={obs0.app.bundle_id}", flush=True)   # #53
         allowed = derive_allowed_apps(cmd_text, obs0.frontmost, obs0.running_apps, installed_apps=installed) or frozenset({obs0.app.bundle_id})
-        session = ComputerControlSession(f"cc-{uuid.uuid4().hex[:12]}", cmd_text, allowed, clock=self.clock, installed_apps=installed)
+        session = ComputerControlSession(f"cc-{uuid.uuid4().hex[:12]}", cmd_text, allowed, clock=self.clock,
+                                         installed_apps=installed, risk_confirmed=risk_confirmed)
         try:
             self.slot.claim(session, preempt=True)              # one active session; preempts stale non-terminal session
         except SessionConflict:
@@ -588,6 +606,14 @@ class ComputerControlRuntime:
                             self.target_bundle_id = None
         finally:
             self.slot.release(session)
+        confirm_question = None
+        if session.risk_proposal is not None:                  # DECISIONS.md #54: remember the MEDIUM action asked
+            op, target = session.risk_proposal
+            self.pending = PendingClick(app=observe_bundle, name=_name(target), role=target.role,
+                                        display=target.label or control_name(target) or "", reason=result.ask_reason
+                                        or "CONFIRM_MEDIUM", expires_at=self.clock.now() + CONFIRM_TTL_S, op=op,
+                                        risk_confirm=True)
+            confirm_question = risk_question(target)
         return {
             "status": "SESSION_ENDED", "session_id": session.session_id, "final_state": result.final_state.value,
             "stop_reason": result.stop_reason, "ask_reason": result.ask_reason,
@@ -595,7 +621,8 @@ class ComputerControlRuntime:
                          "verification": s.verification, "reason": s.reason, "gate": s.gate,
                          **{k: s.evidence[k] for k in SUMMARY_EVIDENCE if k in s.evidence}} for s in result.steps],
             "audit_failures": orchestrator.audit_failures,
-            "searched_app": spoken_app_name(obs0.app)}                   # DECISIONS.md #53: spoken, never logged
+            "searched_app": spoken_app_name(obs0.app),                   # DECISIONS.md #53: spoken, never logged
+            **({"confirm_question": confirm_question} if confirm_question else {})}
 
     def _act(self, request, utterance, allowed_apps):
         return self.worker.act(request, utterance=utterance, allowed_apps=allowed_apps)

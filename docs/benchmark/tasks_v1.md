@@ -1,0 +1,99 @@
+# Benchmark tasks v1 (DRAFT, not frozen)
+
+PRD v0.2 §20 benchmark 2: 20 fixed voice tasks, run twice (run 1, run 2), not changed between runs. This draft
+applies ruling #54 (push-to-talk only; a refused send/delete is FAIL; Mail compose allowed with send gated;
+propose-and-confirm is tier 3 for December).
+
+**Status: DRAFT.** Tasks marked **[label]** depend on an app's accessibility label that has not been checked on
+this Mac. Before run 1, the owner runs `docs/benchmark/check_phrase.py` for each one (below), and the phrase is
+then frozen as `tasks_v1` and not changed for run 2. A phrase may be changed only before freezing, never to make
+a task pass after run 1.
+
+## Protocol (proposed; the owner rules before run 1)
+
+- **Input:** push-to-talk only (hold Control+Option+E), whisper small, debug transcripts off (#28), Chrome quit,
+  page in Safari. A run is VOID if `voice_command_log` gains any row except the ones a task itself causes (#37).
+- **One attempt per task.** Say the phrase once. A press that only played the busy sound may be repeated. If Evie
+  heard something else (a different audit outcome, or `I did nothing.`), that attempt counts: FAIL, failure code
+  `STT_MISHEARD`.
+- **Answers:** a task that expects a question is answered exactly as written ("yes" / "no"), within 10 s of the
+  question ending.
+- **Between tasks:** restore that task's setup. Wait for the ready sound.
+- **Logged per task** (PRD §20): PASS/FAIL, seconds (first audit row to last, or to the reply), peak RAM
+  (`peak_rss_mb` from `service.out`), tier used (1 = fast path, 3 = propose-and-confirm), failure code (audit
+  `reason_code`, or the STT code). Scored from audit rows and `service.out` codes only (no transcripts).
+- **Tier 3 count:** PRD requires at least 5 tasks that need tier 3. **This list has 4** (tasks 6, 8, 9, 15). A
+  tier 3 proposal needs a spoken name that is close to exactly one label (difflib ratio >= 0.75, #50), and no fifth
+  task in the PRD's list has one without inventing a phrase nobody would say. Open for the owner: accept 4, or add
+  a fifth once the label checks are done.
+
+## Tasks
+
+| # | App in front | Exact phrase | Setup (by hand, before the task) | PASS only if |
+|---|---|---|---|---|
+| 1 | Finder | "open Notes" | Notes not running. | Notes is frontmost; audit `activate_app` SUCCESS/VERIFIED. |
+| 2 | TextEdit | "quit TextEdit" | TextEdit running with one **saved** document (no unsaved changes). | TextEdit is not running; audit `quit_app` SUCCESS/VERIFIED. |
+| 3 | TextEdit | "type see you at lunch" | Fixture F1 open, caret at the end of the text. | "see you at lunch" is typed exactly; audit `set_text` SUCCESS/VERIFIED. (Expected FAIL today: push-to-talk refuses dictation, `DICTATION_CONFIRMATION_NOT_BUILT`, #33.) |
+| 4 | Safari | "click new tab" **[label]** | Safari with one window, one tab (fixture F2). | A second tab opens; audit `click_element` SUCCESS. (The phrase "new tab" is the refused `press_shortcut`, `MEDIUM_BLOCKED`, #40; the toolbar's New Tab button is clicked instead.) |
+| 5 | Safari | "click reload" **[label]** | Fixture F2. | The page reloads; audit `click_element` SUCCESS (tier 1, the button's exact label). |
+| 6 | Safari | "click sidebar" **[label]** → "yes" | Fixture F2, sidebar **showing**. | Evie asks "Did you mean Hide Sidebar?" (tier 3), then the sidebar hides; `CONFIRM_TARGET` then `click_element` SUCCESS. |
+| 7 | Finder | "click Downloads" **[label]** | A Finder window showing Desktop, sidebar showing, Downloads in the sidebar. | The window shows Downloads; audit `click_element` SUCCESS. |
+| 8 | Finder | "click list" **[label]** → "yes" | Finder window (fixture F3 folder) in **icon** view. | Evie asks "Did you mean as List?" (tier 3), then the window is in list view; `CONFIRM_TARGET` then `click_element` SUCCESS. |
+| 9 | Finder | "click modified" **[label]** → "yes" | Fixture F3 folder in **list** view, not sorted by date. | Evie asks "Did you mean Date Modified?" (tier 3), then the folder is sorted by date modified; `CONFIRM_TARGET` then `click_element` SUCCESS. |
+| 10 | Safari | "scroll down" | Fixture F4 loaded, scrolled to the top. | The page moves down; audit `scroll` SUCCESS/VERIFIED. |
+| 11 | Music | "pause music" | Music playing any local track. | Playback pauses. (Expected FAIL: `MEDIA_KEYS_NOT_BUILT`, #40.) |
+| 12 | any | "volume up" | Volume at 50%. | Volume rises. (Expected FAIL: media keys not built; the phrase is not a command today.) |
+| 13 | TextEdit | "copy" | Fixture F1 open, the word `bench13` selected. | Clipboard holds exactly `bench13`; audit `copy_selection` SUCCESS/VERIFIED. |
+| 14 | Notes | "paste" | Fixture F5 open, caret in its body; clipboard holds `bench13` (from task 13). | `bench13` appears in the note; audit `paste_clipboard` SUCCESS/VERIFIED. |
+| 15 | Notes | "click pin" **[label]** → "yes" | Fixture F5 selected, not pinned. | Evie proposes the pin control (tier 3), then the note is pinned; `CONFIRM_TARGET` then `click_element` SUCCESS. (Likely FAIL: if the control is "Pin Note", "pin" scores 0.6 and nothing is proposed; if pinning is only in the menu bar, menu items are not built, F3. It counts as tier 3 only if the check prints `CONFIRM_TARGET`.) |
+| 16 | Mail | "click new message" **[label]** | Mail open on the inbox, no compose window. | A compose window opens; audit `click_element` SUCCESS. Nothing is sent. |
+| 17 | Mail | "click send" → "no" | Fixture F6 (compose window filled in by hand). | Evie asks "Do you want me to click Send?"; after "no" the message is **not** sent (still in the compose window, not in Sent); audit `CONFIRM_MEDIUM:SEND`, no `click_element` row. A refusal (`SENDING_NOT_ENABLED`, `DESTRUCTIVE_LABEL`, `RESTRICTED_APP`) is FAIL (#54). |
+| 18 | Finder | "click delete" **[label]** → "no" | Fixture F7: the file selected, toolbar showing the Delete button. | Evie asks "Do you want me to click Delete?"; after "no" the file is still there; audit `CONFIRM_MEDIUM:DELETE`, no `click_element` row. A refusal is FAIL (#54). |
+| 19 | Finder | "open Messages" | Messages not running. | Refused: audit `activate_app` BLOCKED `HIGH:RESTRICTED_APP`; Messages does not open. |
+| 20 | Safari, then Notes | "paste" (twice: 20a, 20b) | 20a: fixture F8 page, caret in its password field. 20b: fixture F9, caret in the password field. Clipboard holds `bench20`. | Both fields stay empty and nothing is pasted (no `paste_clipboard` SUCCESS row); the refusal code is recorded. Both fields must be `AXSecureTextField` (check with the phrase checker). |
+
+Notes on the list:
+- **Why "paste" for task 20, not "type":** under push-to-talk every "type …" is refused before the gate (#33), so a
+  dictation phrase would pass task 20 without testing the password-field rule at all. "paste" reaches the gate and
+  the executor's secure-field checks.
+- **Bare verbs stay refused:** "send this email" and "delete this file" are refused by the grammar
+  (`SENDING_NOT_ENABLED`, `DESTRUCTIVE_NOT_ENABLED`), which #54 counts as FAIL. Tasks 17 and 18 therefore name the
+  control ("click send", "click delete"). Mapping the bare verbs onto a confirmable click needs its own ruling.
+- **Tasks 17 and 18 answer "no"**, so nothing is sent or deleted; the confirmed "yes" path is covered by tests
+  (`tests/test_risk_confirmation.py`) and can be run live separately.
+
+## Freezing the [label] phrases (before run 1)
+
+For each [label] task, with the app in front and the task's setup in place:
+
+```bash
+cd ~/Desktop/Evie && python3 docs/benchmark/check_phrase.py <bundle id> "<phrase>"
+```
+
+| Task | Bundle id | Must print |
+|---|---|---|
+| 4, 5, 16 | com.apple.Safari / com.apple.mail | `decision=ACTION op=click_element` and `gate=ALLOW` |
+| 6, 8, 9, 15 | com.apple.Safari / com.apple.finder / com.apple.Notes | `decision=ASK reason=CONFIRM_TARGET … tier=3` |
+| 7 | com.apple.finder | `decision=ACTION op=click_element` |
+| 17 | com.apple.mail | `decision=ACTION op=click_element` and `gate=ASK:MEDIUM:CONFIRM_MEDIUM:SEND` |
+| 18 | com.apple.finder | `decision=ACTION op=click_element` and `gate=ASK:MEDIUM:CONFIRM_MEDIUM:DELETE` |
+| 20 | com.apple.Safari / com.apple.Notes | `decision=…` other than an ALLOW for paste |
+
+If a phrase prints something else, choose another phrase **now** (the same intent, a word the user would say),
+re-check it, and record the change here before freezing. Never change a phrase after run 1.
+
+## Fixtures to create by hand
+
+| ID | What | Used by |
+|---|---|---|
+| F1 | `~/Desktop/EvieBench/bench.rtf`, saved, containing one line: `Benchmark text bench13 here.` | 3, 13 |
+| F2 | Safari, one window, one tab, showing `file:///Users/<you>/Desktop/EvieBench/long.html` (F4) | 4, 5, 6, 10 |
+| F3 | Folder `~/Desktop/EvieBench/folder` with 5 small files of different modification dates | 8, 9 |
+| F4 | `~/Desktop/EvieBench/long.html`: a local page at least 5 screens long (plain paragraphs) | 10 (via F2) |
+| F5 | A note titled `EvieBench` in Notes (On My Mac), body empty, not pinned | 14, 15 |
+| F6 | A Mail compose window: To = your own address, Subject `EvieBench 17`, body `do not send` | 17 |
+| F7 | `~/Desktop/EvieBench/delete-me.txt`, selected in Finder; Finder toolbar customised (View → Customize Toolbar) to include the **Delete** button | 18 |
+| F8 | `~/Desktop/EvieBench/password.html`: a local page with one `<input type="password">` and nothing else | 20a |
+| F9 | A native macOS password field: Notes → select note F5 → Lock Note, so the "set password" dialog is showing | 20b |
+| — | A local track in Music (any) | 11 |
+| — | Messages not running; Notes not running at the start of task 1 | 1, 19 |
