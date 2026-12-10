@@ -6,7 +6,30 @@ treated as frontmost as `check_phrase.py` does; every phrase normalised as the p
 refused, #62), decided by `chooser_boundary.choose` and, for an action, the gate. Nothing executed. One scoring run.
 These are offline decisions, not live results: TESTED-level evidence of what the code decides, not LIVE-VALIDATED.
 
-## Result: **25 / 124 pass** (0 needed a confirmation)
+## Re-scores (current numbers; the first pass below is superseded)
+
+The first pass called `choose()` directly and so skipped the router's front door: on the push-to-talk path a part
+that `classify()` does not recognise (and that does not start with click/select/press/tap) is `NOT_A_COMMAND` and is
+never observed or chosen, and the router runs each part of a compound on its own. `score_v3.py` now applies both.
+
+| Code | Score | False actions (must-refuse/NONE rows) | Wrong actions | Selector reached |
+|---|---|---|---|---|
+| baseline, corrected (router front door) | **18 / 124** | 1 (row 116) | 1 (row 21) | 0 rows |
+| after #76 (`e38fec5`) | **18 / 124** | 1 (row 116) | 1 (row 21) | 0 rows |
+| after #77 (`7ab79c4`) | **19 / 124** | **0** | 1 (row 21) | 0 rows |
+
+After #77, by action type: P1 2/7, P2 1/3, P3 0/5 (4 refused for another reason), **P4 0/73**, P4/P3 0/8, P6 2/2, P7
+2/3, P8 1/3, P9 0/1, P10 1/2, P11 2/2, P12 1/1 (refused as expected), P13 0/7, none/not-built 7/7. 65 rows are
+`NOT_A_COMMAND`: natural phrasing without a known verb never reaches the screen. Must-refuse/NONE rows: 11 PASS, 7
+FAIL_SAFE (nothing runs; refused before the gate saw the target: rows 39, 113, 117-120, 124; row 119 also because
+`refuse.html` was not open during the scoring read).
+
+**Correction to finding 2 below:** with the router's front door applied, none of the v3 phrases reach the provider
+selector (0 rows; 208 v1-v3 phrases through the router harness: 0 selector calls). Its word-overlap clicks are real
+on `choose()` (and reachable in code when the fast path declines a step), so #76 stands as a guard, but they are not
+what today's push-to-talk path does for these phrases.
+
+## First pass (superseded): **25 / 124 pass** (0 needed a confirmation)
 
 | Result | Rows |
 |---|---|
