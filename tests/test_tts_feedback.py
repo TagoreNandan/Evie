@@ -143,11 +143,15 @@ def test_a_confirm_question_waits_for_playback_then_starts_the_window():
     assert tail == [("waited", "handle-1"), "SAY_END", "window"]
 
 
-def test_other_questions_do_not_wait_or_start_a_window():
+def test_other_questions_do_not_start_a_window():
+    """#58 (was test_other_questions_do_not_wait_or_start_a_window): other questions still start no window and no
+    SAY_END, but the ready sound now waits for them to finish playing (one wait, after the command lock is freed)."""
     events = []
-    vi, _ = make({"status": "ASKING", "ask_reason": "Which one do you mean?"}, events)
+    vi, fake = make({"status": "ASKING", "ask_reason": "Which one do you mean?"}, events)
     vi.key_down(); vi.key_up()
-    assert "window" not in events and not any(isinstance(e, tuple) for e in events)
+    assert "window" not in events and "SAY_END" not in events
+    assert [e for e in events if isinstance(e, tuple)] == [("waited", "handle-1")]
+    assert fake.sounds[-1] == "ready" and not vi._processing
 
 
 def test_the_service_flags_confirm_questions_and_starts_the_window(monkeypatch):

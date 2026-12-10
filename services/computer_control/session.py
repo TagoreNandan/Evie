@@ -228,6 +228,15 @@ class ComputerControlSession:
         self.pending = None
         return self._to(SessionState.BLOCKED, "halt", reason)
 
+    def done_post_action_unsettled(self) -> SessionState:
+        """DECISIONS.md #58: the action was already verified by the executor and has no goal check; a look after it
+        that cannot settle (e.g. Mail's viewer after Send closed the compose window) does not turn it into a
+        failure. Nothing is acted on that look."""
+        if self.is_terminal:
+            return self.state
+        self.pending = None
+        return self._to(SessionState.DONE_VERIFIED, "done", "DONE_VERIFIED_POST_ACTION_NOT_SETTLED")
+
     def fail(self, reason: str) -> SessionState:
         """Fail closed (e.g. permission lost, worker unavailable)."""
         if self.is_terminal:

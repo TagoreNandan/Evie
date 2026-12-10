@@ -91,11 +91,15 @@ class VoiceInput:
 
     def key_down(self) -> None:
         if self._open:
-            self._apply(self.ptt.key_down(self.clock(), busy=self.busy()))
+            action = self.ptt.key_down(self.clock(), busy=self.busy())
+            self._emit(f"PTT_DOWN action={action.value}")          # DECISIONS.md #58: codes only
+            self._apply(action)
 
     def key_up(self) -> None:
         if self._open:
-            self._apply(self.ptt.key_up(self.clock()))
+            action = self.ptt.key_up(self.clock())
+            self._emit(f"PTT_UP action={action.value}")
+            self._apply(action)
 
     def tick(self) -> None:
         self._apply(self.ptt.tick(self.clock()))
@@ -123,7 +127,7 @@ class VoiceInput:
         self.feedback.sound("working")
 
     def _process(self, audio) -> None:
-        ran_command = False
+        ran_command, spoken = False, None
         try:
             result = self.engine.transcribe(audio)
             self._emit(f"STT {result.code or 'OK'} audio_ms={result.audio_ms} decode_ms={result.decode_ms} "
@@ -154,11 +158,14 @@ class VoiceInput:
                     self.feedback.wait(spoken)
                     self._emit("SAY_END")
                     self._on_question_spoken()
+                    spoken = None                          # already finished playing
             else:
-                self.feedback.say(str(reply.get("error") or "That did not work."))
+                spoken = self.feedback.say(str(reply.get("error") or "That did not work."))
         finally:
             self.panel.clear_after(CLEAR_AFTER_S)
             with self._lock:
                 self._processing = False
-        if ran_command and self._open and not self.busy():
+        if ran_command and spoken is not None:
+            self.feedback.wait(spoken)                     # #58: "ready" never plays over Evie's own reply
+        if ran_command and self._open and not self.busy() and not self.ptt.capturing:
             self.feedback.sound("ready")              # DECISIONS.md #36: the lock is free; the next press is accepted

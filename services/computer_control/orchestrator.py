@@ -39,6 +39,7 @@ from services.computer_control.models import (
     ActionResult,
     ActionStatus,
     Observation,
+    VerificationStatus,
     Op,
     PressKeyName,
     _Strict,
@@ -161,6 +162,7 @@ class Orchestrator:
         self.events: List[Event] = []
         self.steps: List[StepReport] = []
         self.observations: List[str] = []
+        self._after_verified_action = False     # DECISIONS.md #58: last action executor-VERIFIED, no goal check
 
     # --- helpers ---
 
@@ -215,6 +217,12 @@ class Orchestrator:
                 return None
             if state is SessionState.CHOOSING:
                 return obs
+        if self._after_verified_action:                 # #58: the verified action stands; no FAILED row
+            print("3 POST_ACTION_NOT_SETTLED", flush=True)
+            self._event("OBSERVE", "POST_ACTION_NOT_SETTLED")
+            self.session.done_post_action_unsettled()
+            self._stopped("after_observe")
+            return None
         self.session.fail("OBSERVATION_NOT_SETTLED")
         if last is not None:
             self._audit_decision({}, last)
@@ -514,6 +522,7 @@ class Orchestrator:
                 self._stopped("after_gate")
                 return self._result()
 
+            self._after_verified_action = False
             result = self._execute(request, obs, iteration, report)
             if result is None:
                 return self._result()
@@ -521,6 +530,8 @@ class Orchestrator:
                 s.halt(f"STOPPED_AFTER_{result.status.value}")  # no retry, no alternative mechanism
                 self._stopped("after_result")
                 return self._result()
+            self._after_verified_action = (result.verification is VerificationStatus.VERIFIED
+                                           and s.goal_check is None)
             expected_front = raw["args"]["bundle_id"] if op is Op.ACTIVATE_APP else \
                 (obs.frontmost.bundle_id if obs.frontmost else None)
             if op is Op.QUIT_APP:

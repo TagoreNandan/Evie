@@ -1022,3 +1022,30 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   - `test_settle_and_reask.py`: the `OBSERVE_TIMING` pattern includes `windows=` and `caps=`.
 - **Tests:** `tests/test_focused_window_only.py` (21; 19 fail on the previous code). Suite 2589 passed (was 2568).
 - **Status:** **LIVE-VALIDATED** (owner's live run 10 Dec 12:20-12:21, signed Evie.app, push-to-talk, `~/evie_live5.txt`): every Mail observation with the compose window in front logged `windows=1 caps=-`, 26 targets, settled in 1.05-1.11 s (was 150 targets, unsettled, 8.3-8.6 s); `CONFIRM_ANSWER no` and `yes` logged. The `repeat`, `expired`, `dropped` and `refused` codes are TESTED only.
+
+### 58. A verified action is not undone by an unsettled look after it; ready waits for the spoken reply; key events logged
+
+- **Cause (F7 live run, 10 Dec 12:20-12:21, `~/evie_live5.txt`):**
+  1. Row 1381 `click_element` SUCCESS/VERIFIED (Send). The look after it (hard rule 4) found Mail's viewer, because
+     Send closed the compose window: 144 targets, `caps=children,time`, unsettled after 8.3 s. The #55 cap then
+     failed the session: row 1382 FAILED `OBSERVATION_NOT_SETTLED`, and the reply after a sent email was "I didn't
+     do that." (from `reply_for`).
+  2. After "Okay, I did nothing." (`say` 12:20:45.28-48.19) the ready sound played at 45.38, while Evie was still
+     speaking. No press was refused (no busy sound, no `STT_BUSY` between 46.98 and 50.50); the next press started
+     at 50.50. Key events were not logged, so a press that never reached the service could not be ruled out.
+- **Owner ruling, implemented:**
+  1. When the look after an executor-VERIFIED action with **no goal check** cannot settle, the session ends
+     `DONE_VERIFIED` (`DONE_VERIFIED_POST_ACTION_NOT_SETTLED`), the reply is "Done.", `service.out` gets
+     `3 POST_ACTION_NOT_SETTLED`, and no FAILED row is written (the action's own row stands). Nothing is acted on
+     that look. Unchanged: an unsettled look before any action (FAILED row, #55), and actions with a goal check
+     (open/quit app), whose goal needs a settled look.
+  2. The ready sound plays only after Evie's spoken reply (an error or any question) has finished playing. The
+     command lock is released before that wait, so a press during the reply is accepted; if one is, no ready sound
+     plays over it. `PTT_DOWN action=START|BUSY|NONE|END` and `PTT_UP action=END|NONE` are logged for every key
+     event while a session is open (codes only; `END` on a press is toggle mode's second press).
+- **Expectation change:** `test_tts_feedback.py::test_other_questions_do_not_wait_or_start_a_window` becomes
+  `test_other_questions_do_not_start_a_window`: still no `SAY_END` and no confirm window, but exactly one wait (for
+  the ready sound) after the command lock is freed (was no wait).
+- **Tests:** `tests/test_post_action_and_ready.py` (17; 11 fail on the previous code, the other 6 guard unchanged
+  behaviour). Suite 2607 passed (was 2590).
+- **Status:** IMPLEMENTED and TESTED; not run live.
