@@ -1395,6 +1395,9 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
     `CHOOSER_BLOCKED:WINDOW_NOT_IN_FRONT`, nothing closed (first try).
   - **Part A TESTED only:** "quit Male" was heard as "quit Mail" (row 1545 `quit_app` SUCCESS, no `CONFIRM_APP`), so the
     near-miss proposal was not exercised live.
+  - **Part A LIVE-VALIDATED** (benchmark run 5, 10 Dec 22:46, task 19): "open Messages" misheard → row 1649
+    `CHOOSER_ASK:CONFIRM_APP` ("Did you mean Messages?"), push-to-talk "yes" → row 1650 `activate_app` BLOCKED
+    `HIGH:RESTRICTED_APP` (the gate still decided).
 - **Rows 1549-1550 in that check (read-only identification; the owner does not recall a click):** after 1547 closed the
   compose window, the next look found a 5-target Mail window (Mail's save dialog: the draft had content). Then two
   key presses, both logged `PTT_DOWN action=START`:
@@ -1439,6 +1442,10 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
     `CONFIRM_MEDIUM:DISCARD` (label hash `50deb5d10c`, the post-#70 hash), "yes" → row 1559 `click_element` SUCCESS.
   - **Part 3 TESTED only:** a whispered "yes" measured -36 dBFS, above the -40 dBFS threshold, so the re-ask was not
     exercised live.
+  - **Part 3 fired live** (benchmark run 5): three `CONFIRM_TOO_QUIET` at -42.7, -41.0 and -43.5 dBFS on genuine "yes"
+    answers (the owner's), each followed by an accepted "yes". The rule works as written, but these were **false
+    rejections**: run 5's input was about 6 dB quieter overall (median -38.2 vs run 3's -32.6). A better rule is
+    proposed in #73.
 
 ### 71. One-off transcript session (outside the benchmark)
 
@@ -1477,3 +1484,23 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
 - **Tests:** `tests/test_verb_only_comma_merge.py` (14, using the session's exact strings): the 2 filler-merge cases fail
   on the previous code; 12 pin strings that already worked and splits that must not change. Suite 2816 passed (was 2802).
 - **Status:** IMPLEMENTED and TESTED; not run live.
+
+### 73. PROPOSED (not implemented; owner to approve): a quiet "yes" judged against the session's own level
+
+- **Data (all `STT_LEVEL` lines so far, 7 sessions, 149 spoken utterances):** RMS -45.0 to -25.8 dBFS, median -35.1,
+  5th percentile -42.4; the one `STT_NO_SPEECH` was -55.4. Session medians run from -32.6 (run 3) to -38.2 (run 5).
+  The 13 "yes" answers, as offset from their session's median: run 3 -6.9 and -5.5; other sessions 0.0, -2.0, -1.1, -1.9,
+  -2.5; run 5 -4.5, -2.8, -5.2 (the three false rejections), -1.0, +0.1, +2.5, +5.1; and #69's row 1550 (the "yes" the
+  owner did not recall) **-11.4** (-45.0 in a session with median -33.6).
+- **Options checked against that data:**
+  - **Absolute -50 dBFS only:** no false rejections, but row 1550's -45.0 would be accepted.
+  - **Relative only (median - 8 dB):** rejects row 1550 (-11.4), accepts all 12 genuine answers; the closest genuine
+    one (-6.9) is 1.1 dB inside.
+- **Proposal:** a "yes" is re-asked (as #70) when it is quieter than **-50 dBFS**, or, once the session has at least 3
+  earlier spoken utterances, more than **9 dB below the median of those utterances**. On the data: row 1550 re-asked
+  (-11.4, 2.4 dB margin), all 12 genuine answers accepted (closest -6.9, 2.1 dB margin), no false rejection in run 5.
+  The running median uses `STT_LEVEL` of utterances that decoded to speech in the same session (excluding
+  `STT_NO_SPEECH`). Caveat: 13 answers, one suspect, and whether that one was genuine is unknown.
+- **Tests to write first:** run 5's three yeses accepted; row 1550's case re-asked; fewer than 3 earlier utterances →
+  only the -50 floor applies; the median ignores no-speech presses; a quiet "no" unchanged.
+- **Status:** PROPOSED. No code until the owner approves.
