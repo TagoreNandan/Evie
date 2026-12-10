@@ -324,7 +324,7 @@ class VoiceAutomationService:
                         break
 
             if final_state in ("ASKING", "CLARIFICATION_NEEDED") or is_unresolved:
-                ask_reason = summary.get("confirm_question") or \
+                ask_reason = summary.get("confirm_question") or summary.get("spoken_question") or \
                     computer_control_router.question_for(ask_code or summary.get("ask_reason"),
                                                          summary.get("searched_app"))          # #53
                 outcome_status = "CLARIFICATION_NEEDED" if (final_state == "CLARIFICATION_NEEDED" or is_unresolved) else "ASKING"

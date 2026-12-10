@@ -111,6 +111,7 @@ class ActionDecision(_Strict):
     capability: Optional[str] = Field(None, max_length=64)
     target_index: Optional[int] = Field(None)
     secondary_target_index: Optional[int] = Field(None)
+    menu_index: Optional[int] = Field(None)                     # DECISIONS.md #75b: into Observation.menu_targets
     args: Dict[str, Any] = Field(default_factory=dict)
     text_content: Optional[str] = Field(None, max_length=2000)
     obs_id: Optional[str] = Field(None, max_length=64)       # the observation target_index refers to
@@ -220,6 +221,7 @@ class ValidatedAction(_Strict):
     op: Op
     target_index: Optional[int] = None
     secondary_target_index: Optional[int] = None
+    menu_index: Optional[int] = None                 # DECISIONS.md #75b: a menu command (exclusive with target_index)
     args: OpArgs
     obs_id: Optional[str] = Field(None, max_length=64)
 
@@ -230,6 +232,8 @@ class ValidatedAction(_Strict):
             out["target_index"] = self.target_index
         if self.secondary_target_index is not None:
             out["secondary_target_index"] = self.secondary_target_index
+        if self.menu_index is not None:
+            out["menu_index"] = self.menu_index
         if self.obs_id is not None:
             out["obs_id"] = self.obs_id
         return out
@@ -288,6 +292,16 @@ def validate_decision(raw: Any, *, utterance: str, observation: Observation,
         args = definition.params_model.model_validate(decision.args)
     except ValidationError as e:
         return _reject(f"ARGS: {e.errors()[0].get('type')} at {e.errors()[0].get('loc')}")
+
+    if decision.menu_index is not None:                          # DECISIONS.md #75b: a command of the menu bar
+        if op is not Op.MENU_ITEM_SELECT:
+            return _reject("MENU_INDEX_NOT_ALLOWED")
+        if decision.target_index is not None or decision.secondary_target_index is not None:
+            return _reject("MENU_INDEX_AND_TARGET_INDEX")
+        if not 0 <= decision.menu_index < len(observation.menu_targets):
+            return _reject("MENU_INDEX_OUT_OF_RANGE")
+        return ChooserValidation(ok=True, decision=ValidatedAction(op=op, menu_index=decision.menu_index, args=args,
+                                                                   obs_id=decision.obs_id))
 
     if op is Op.DRAG_ELEMENT:
         if decision.target_index is None:

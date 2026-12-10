@@ -494,7 +494,8 @@ def test_result_identifies_session_iteration_and_observations():
 # --- L. scope: no new operation, no provider ---
 
 def test_no_new_operations():
-    assert ORCHESTRATABLE == CHOOSER_OPS == {Op.ACTIVATE_APP, Op.SET_TEXT, Op.SCROLL, Op.PRESS, Op.PRESS_KEY, Op.CLOSE_WINDOW, Op.QUIT_APP, Op.SWITCH_APP, Op.SWITCH_WINDOW, Op.CLICK_ELEMENT, Op.COPY_SELECTION, Op.PASTE_CLIPBOARD, Op.SELECT_TEXT, Op.SHOW_CONTEXT_MENU, Op.HOVER_ELEMENT, Op.DRAG_ELEMENT, Op.PRESS_SHORTCUT}
+    # #75b (was: ORCHESTRATABLE == CHOOSER_OPS): + menu_item_select, only for a menu-bar command (menu_index)
+    assert ORCHESTRATABLE - {Op.MENU_ITEM_SELECT} == CHOOSER_OPS == {Op.ACTIVATE_APP, Op.SET_TEXT, Op.SCROLL, Op.PRESS, Op.PRESS_KEY, Op.CLOSE_WINDOW, Op.QUIT_APP, Op.SWITCH_APP, Op.SWITCH_WINDOW, Op.CLICK_ELEMENT, Op.COPY_SELECTION, Op.PASTE_CLIPBOARD, Op.SELECT_TEXT, Op.SHOW_CONTEXT_MENU, Op.HOVER_ELEMENT, Op.DRAG_ELEMENT, Op.PRESS_SHORTCUT}
     assert Op.FOCUS not in ORCHESTRATABLE
     assert not get_definition(Op.ACTIVATE_APP).requires_target
 

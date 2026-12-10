@@ -40,7 +40,9 @@ def action(outcome):
 # --- A. interface / schema ---
 
 def test_chooser_ops_are_exactly_the_live_validated_orchestratable_ops():
-    assert CHOOSER_OPS == ORCHESTRATABLE == {Op.ACTIVATE_APP, Op.SET_TEXT, Op.SCROLL, Op.PRESS, Op.PRESS_KEY, Op.CLOSE_WINDOW, Op.QUIT_APP, Op.SWITCH_APP, Op.SWITCH_WINDOW, Op.CLICK_ELEMENT, Op.COPY_SELECTION, Op.PASTE_CLIPBOARD, Op.SELECT_TEXT, Op.SHOW_CONTEXT_MENU, Op.HOVER_ELEMENT, Op.DRAG_ELEMENT, Op.PRESS_SHORTCUT}
+    # #75b (was: ORCHESTRATABLE == CHOOSER_OPS): the orchestrator also runs menu_item_select, which the boundary
+    # admits only with a menu_index (a menu-bar command), never from the chooser's window targets.
+    assert CHOOSER_OPS == ORCHESTRATABLE - {Op.MENU_ITEM_SELECT} == {Op.ACTIVATE_APP, Op.SET_TEXT, Op.SCROLL, Op.PRESS, Op.PRESS_KEY, Op.CLOSE_WINDOW, Op.QUIT_APP, Op.SWITCH_APP, Op.SWITCH_WINDOW, Op.CLICK_ELEMENT, Op.COPY_SELECTION, Op.PASTE_CLIPBOARD, Op.SELECT_TEXT, Op.SHOW_CONTEXT_MENU, Op.HOVER_ELEMENT, Op.DRAG_ELEMENT, Op.PRESS_SHORTCUT}
 
 
 def test_four_outcome_kinds():

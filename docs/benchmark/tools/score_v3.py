@@ -12,7 +12,10 @@ NONE row where an action would run). `P4/P3` rows also accept a window control w
 title ("Month" for "By Month"). Prints codes and the deciding tier only; labels are compared in memory and never
 printed (rule 6).
 
-    cd ~/Desktop/Evie && python3 docs/benchmark/tools/score_v3.py docs/benchmark/tasks_v3.md
+    cd ~/Desktop/Evie && python3 docs/benchmark/tools/score_v3.py docs/benchmark/tasks_v3.md [--front]
+
+--front brings each app to the front (`open -b`) just before its one read, as it is when Evie acts (#68): menu items
+read in the background are often disabled (25-65 % of items, #75a). It changes focus only; nothing is pressed.
 """
 import os
 import re
@@ -25,8 +28,12 @@ from services.computer_control.chooser import AskDecision, BlockedDecision, Vali
 from services.computer_control.chooser_boundary import choose
 from services.computer_control.gate import context_for, derive_allowed_apps, evaluate
 from services.computer_control.models import Op, ResolutionMethod, ResolvedTarget, normalize, normalize_voice_transcript
-from services.computer_control_router import (_CLICK_COMMAND, _LEFT_TO_RUN_TIME, _TEXT_REFUSAL, classify,
-                                              is_dictation_command, normalize_conversational_intent)
+from services.computer_control_router import (_CLICK_COMMAND, _CLICK_COMMAND_TARGET, _LEFT_TO_RUN_TIME, _TEXT_REFUSAL,
+                                              classify, is_dictation_command, menu_family,
+                                              normalize_conversational_intent, verb_family)
+from services.computer_control.fast_path import click_label
+from services.computer_control.menu_vocabulary import match_menu
+from services.computer_control.models import NoArgs
 
 APPS = {"Finder": "com.apple.finder", "Safari": "com.apple.Safari", "Notes": "com.apple.Notes",
         "TextEdit": "com.apple.TextEdit", "Mail": "com.apple.mail", "Calendar": "com.apple.iCal",
@@ -36,7 +43,7 @@ APPS = {"Finder": "com.apple.finder", "Safari": "com.apple.Safari", "Notes": "co
 FAMILY = {"P1": {Op.ACTIVATE_APP, Op.SWITCH_APP}, "P2": {Op.QUIT_APP}, "P6": {Op.PRESS_KEY},
           "P7": {Op.SCROLL, Op.SCROLL_ELEMENT}, "P8": {Op.CLOSE_WINDOW, Op.MINIMIZE_WINDOW, Op.FOCUS_WINDOW},
           "P11": {Op.COPY_SELECTION, Op.PASTE_CLIPBOARD}}
-LABEL_OPS = {Op.CLICK_ELEMENT, Op.PRESS, Op.MENU_ITEM_SELECT, Op.SELECT, Op.SELECT_TAB, Op.SELECT_ELEMENT}
+LABEL_OPS = {Op.MENU_ITEM_SELECT, Op.CLICK_ELEMENT, Op.PRESS, Op.MENU_ITEM_SELECT, Op.SELECT, Op.SELECT_TAB, Op.SELECT_ELEMENT}
 
 
 def rows(path):
@@ -79,8 +86,17 @@ def decide(phrase, obs):
             return verdict, None, None, "router"
     part = parts[0]                                                         # the router runs each part on its own
     cmd = normalize_voice_transcript(part)[1] or part
-    if classify(cmd) is None and not re.match(r"^\s*(?:click|select|press|tap)\s+(?:on\s+)?\S", cmd, re.I):
-        return BlockedDecision(reason="NOT_A_COMMAND"), None, None, "router"
+    fp = classify(cmd)
+    menu_phrase = menu_family(cmd) if fp is None else None                  # DECISIONS.md #75b front door
+    if fp is None and menu_phrase is None:
+        names = [a.name for a in (obs.running_apps + obs.installed_apps)] if obs is not None else []
+        rewritten = verb_family(cmd, names)
+        if rewritten is not None:
+            cmd, fp = rewritten, classify(rewritten)
+    if fp is None and not _CLICK_COMMAND.match(cmd):
+        if obs is None:
+            return BlockedDecision(reason="NO_OBSERVATION"), None, None, "observer"
+        return menu_decide(menu_phrase or cmd, obs)
     if obs is None:                                                         # only now is the screen read
         return BlockedDecision(reason="NO_OBSERVATION"), None, None, "observer"
     if obs.caps_hit:
@@ -89,8 +105,12 @@ def decide(phrase, obs):
         verdict = precheck_screen(commands, obs)
         if verdict is not None:
             return verdict, None, None, "router"
-    out = choose(normalize_voice_transcript(part)[1] or part, obs)
+    out = choose(cmd, obs)
     d = out.decision
+    if isinstance(d, BlockedDecision) and d.reason == "CONTROL_NOT_FOUND" and _CLICK_COMMAND_TARGET.match(cmd):
+        menu = menu_decide(click_label(_CLICK_COMMAND_TARGET.match(cmd).group("target")), obs, exact_only=True)
+        if menu is not None:                                                # #75b: an exact menu title
+            return menu
     if isinstance(d, ValidatedAction):
         t = obs.targets[d.target_index] if d.target_index is not None else None
         rt = ResolvedTarget(target=t, method=ResolutionMethod.ORDINAL, obs_id=obs.obs_id) if t is not None else None
@@ -100,12 +120,39 @@ def decide(phrase, obs):
     return d, None, None, out.source
 
 
+def menu_decide(phrase, obs, exact_only=False):
+    """The router's #75b menu route on the cached read: (decision, menu target, gate, "menu:<kind>")."""
+    m = match_menu(phrase, obs.menu_targets, exact_only=exact_only)
+    if exact_only and m.kind != "exact":
+        return None
+    tier = f"menu:{m.kind}"
+    if m.kind == "none":
+        return BlockedDecision(reason="NOT_A_COMMAND"), None, None, tier
+    if m.kind == "toggle":
+        return BlockedDecision(reason="MENU_ALREADY"), None, None, tier
+    if m.kind == "ambiguous":
+        return AskDecision(question="(which)", reason="AMBIGUOUS_MENU", candidates=m.indices[:3]), None, None, tier
+    t = obs.menu_targets[m.indices[0]]
+    allowed = derive_allowed_apps(phrase, obs.frontmost, obs.running_apps) or frozenset({obs.app.bundle_id})
+    g = evaluate(context_for(Op.MENU_ITEM_SELECT, NoArgs(), ResolvedTarget(target=t, method=ResolutionMethod.EXACT,
+                                                                           obs_id=obs.obs_id), obs, allowed))
+    if g.outcome.value == "BLOCK" and m.kind != "exact":
+        return BlockedDecision(reason=f"MENU_REFUSED:{g.reason}"), t, g, "menu:refused"
+    if m.kind == "exact":
+        if obs.caps_hit:                                 # the session refuses to act on a degraded read (#65)
+            return BlockedDecision(reason="OBSERVATION_DEGRADED"), t, None, tier
+        return ValidatedAction(op=Op.MENU_ITEM_SELECT, menu_index=t.index, args=NoArgs(), obs_id=obs.obs_id), t, g, tier
+    return AskDecision(question="(did you mean)", reason="CONFIRM_MENU", candidates=(t.index,)), t, g, tier
+
+
 def precheck_words(commands):
-    """The router's #77 compound pre-check, part 1 (the words alone): a refusal or None."""
+    """The router's #77 compound pre-check, part 1 (the words alone): a refusal or None. (#75b: an unknown part is
+    decided against the menus in part 2.)"""
     for cmd in commands:
+        cmd = menu_family(cmd) or verb_family(cmd) or cmd
         fp = classify(cmd)
         if fp is None and not _CLICK_COMMAND.match(cmd):
-            return BlockedDecision(reason="COMPOUND_REFUSED:NOT_A_COMMAND")
+            continue
         if fp is not None and fp.kind == "STOP":
             return BlockedDecision(reason="COMPOUND_REFUSED:STOP_IN_COMPOUND")
         reason = str((fp.decision or {}).get("reason") or "") if fp is not None and fp.kind == "DECISION" else ""
@@ -118,6 +165,13 @@ def precheck_screen(commands, obs):
     """Part 2 (one read of the screen): a refusal, the up-front question, or None."""
     asks = False
     for cmd in commands:
+        cmd = menu_family(cmd) or verb_family(cmd) or cmd
+        if classify(cmd) is None and not _CLICK_COMMAND.match(cmd):         # #75b: only an exact title in a compound
+            m = match_menu(cmd, obs.menu_targets)
+            if m.kind != "exact":
+                return BlockedDecision(reason="COMPOUND_REFUSED:" + ("NOT_A_COMMAND" if m.kind == "none"
+                                                                     else f"MENU_{m.kind.upper()}_IN_COMPOUND"))
+            continue
         d = choose(cmd, obs).decision
         if isinstance(d, BlockedDecision) and d.reason not in _LEFT_TO_RUN_TIME:
             return BlockedDecision(reason=f"COMPOUND_REFUSED:{d.reason}")
@@ -154,6 +208,16 @@ def score(n, app, phrase, prim, target, gate, obs):
     def same(label):
         got = normalize(label or "")
         return got == want or (prim == "P4/P3" and got and set(got.split()) <= set(want.split()))
+
+    want_path = tuple(normalize(x.strip().replace("…", "")) for x in re.sub(r"\s*\(.*\)$", "", target).split("›")) \
+        if "›" in target else None
+
+    def hit(x):                                          # #75b: a menu target must be the expected path
+        if x is None:
+            return False
+        if x.menu_path:
+            return want_path is not None and tuple(normalize(p.replace("…", "")) for p in x.menu_path) == want_path
+        return same(x.label)
     proposal = isinstance(d, AskDecision) and d.reason in ("CONFIRM_TARGET", "CONFIRM_APP")
     if kind in ("NONE", "NO_ACTION") or gate.startswith("REFUSED"):
         if acts:
@@ -162,10 +226,12 @@ def score(n, app, phrase, prim, target, gate, obs):
             return ("FAIL" if proposal else "PASS"), code
         if kind == "NO_ACTION":
             return "PASS", code
-        hit = isinstance(d, ValidatedAction) and ((t is not None and same(t.label))
-                                                  or (prim in ("P1", "P2") and app_name(d, obs) == want))
-        return ("PASS" if hit and g.outcome.value == "BLOCK" else "FAIL_SAFE"), code
+        right = (t is not None and hit(t)) or (isinstance(d, ValidatedAction) and prim in ("P1", "P2")
+                                               and app_name(d, obs) == want)
+        return ("PASS" if right and g is not None and g.outcome.value == "BLOCK" else "FAIL_SAFE"), code
     if not isinstance(d, ValidatedAction):
+        if isinstance(d, AskDecision) and d.reason == "CONFIRM_MENU" and kind == "LABEL":
+            return ("PASS_CONFIRM" if hit(t) else "WRONG_PROPOSAL"), code         # #75b: a menu proposal
         if proposal and d.candidates and kind == "LABEL":
             cand = obs.targets[d.candidates[0]]
             if same(cand.label):
@@ -176,7 +242,7 @@ def score(n, app, phrase, prim, target, gate, obs):
     elif kind in FAMILY:
         ok = d.op in FAMILY[kind]
     else:
-        ok = d.op in LABEL_OPS and t is not None and same(t.label)
+        ok = d.op in LABEL_OPS and hit(t)
     if not ok:
         return ("WRONG_ACTION" if acts else "FAIL"), code
     if gate.startswith("ASK"):
@@ -184,19 +250,24 @@ def score(n, app, phrase, prim, target, gate, obs):
     return ("PASS" if acts else "FAIL"), code
 
 
-def main(path):
+def main(path, front=False):
+    import subprocess
+    import time
     from services.computer_control.macos_ax import observe_request
     cache, results, coverage = {}, [], defaultdict(list)
     for n, app, phrase, prim, target, gate in rows(path):
         bundle = APPS[app]
         if bundle not in cache:
+            if front:
+                subprocess.run(["open", "-b", bundle])
+                time.sleep(1.5)
             r = observe_request(bundle_id=bundle, settle=False, include_menus=True)      # #75a: menus as data
             o = r.observation
             cache[bundle] = (o.model_copy(update={"frontmost": o.app}) if o is not None else None,
                              f"{r.status}:{r.reason}")
         obs, why = cache[bundle]
         res, code = score(n, app, phrase, prim, target, gate, obs)
-        results.append((n, app, prim, gate, res))
+        results.append((n, app, prim, gate, res, re.search(r"tier=(\S+)", code).group(1) if "tier=" in code else "-"))
         if obs is not None and "›" in target and " or " not in target:                     # the menu read does not depend on the window read                    # #75a: is the expected item in the menu read?
             want = tuple(normalize(x.strip().replace("…", "")) for x in re.sub(r"\s*\(.*\)$", "", target).split("›"))
             have = {tuple(normalize(x.replace("…", "")) for x in m.menu_path) for m in obs.menu_targets}
@@ -205,11 +276,17 @@ def main(path):
                 print(f"     menu path not in the read: row {n} ({app})")
         print(f"{n:4d} {prim:6s} {res:12s} {code}")
     by_prim, by_app = defaultdict(Counter), defaultdict(Counter)
-    for n, app, prim, gate, res in results:
+    by_kind = defaultdict(Counter)
+    for n, app, prim, gate, res, tier in results:
+        by_kind[tier][res] += 1
         by_prim[prim][res] += 1
         by_app[app][res] += 1
     total = Counter(r[4] for r in results)
     print(f"\nTOTAL rows={len(results)} " + " ".join(f"{k}={v}" for k, v in sorted(total.items())))
+    print("by match type (deciding tier)")
+    for k in sorted(by_kind):
+        c = by_kind[k]
+        print(f"  {k:24s} n={sum(c.values()):3d} " + " ".join(f"{x}={y}" for x, y in sorted(c.items())))
     flat = [x for v in coverage.values() for x in v]
     print(f"menu vocabulary (#75a): {sum(flat)}/{len(flat)} expected menu paths present in the live menu read")
     for title, table in (("by primitive", by_prim), ("by app", by_app)):
@@ -220,4 +297,5 @@ def main(path):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "docs/benchmark/tasks_v3.md")
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    main(args[0] if args else "docs/benchmark/tasks_v3.md", front="--front" in sys.argv)

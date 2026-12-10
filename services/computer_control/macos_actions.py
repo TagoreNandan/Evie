@@ -430,14 +430,16 @@ class WorkerRuntime:
                                         frontmost_check=self.frontmost(), running_apps=self.backend.running_apps(),
                                         screens=self.backend.screens(), policy=self.policy, settle=settle)
 
-    def observe(self, *, bundle_id=None, pid=None, frontmost=False, settle=True, read_budget_s=None) -> ObserveResult:
+    def observe(self, *, bundle_id=None, pid=None, frontmost=False, settle=True, read_budget_s=None,
+                include_menus=False) -> ObserveResult:
         from dataclasses import replace
         from services.computer_control.macos_ax import observe_request
         if self.blocked:
             return ObserveResult(status="UNAVAILABLE", reason="BLOCKED_UNDER_TEST")
         limits = DEFAULT_LIMITS if read_budget_s is None else replace(DEFAULT_LIMITS, time_budget_s=read_budget_s)
         result, handles = observe_request(bundle_id=bundle_id, pid=pid, frontmost=frontmost, settle=settle,
-                                          limits=limits, backend=self.backend, policy=self.policy, with_handles=True)
+                                          limits=limits, backend=self.backend, policy=self.policy, with_handles=True,
+                                          include_menus=include_menus)
         if result.observation is not None and handles is not None and result.status == "OK":
             self.cache = ObservationCache(result.observation, handles, time.monotonic())
             self._scope_pid = result.observation.app.pid

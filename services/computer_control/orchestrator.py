@@ -58,7 +58,8 @@ from services.computer_control.goal_orchestrator import (
 ORCHESTRATABLE = frozenset({
     Op.ACTIVATE_APP, Op.SET_TEXT, Op.SCROLL, Op.PRESS, Op.PRESS_KEY, Op.CLOSE_WINDOW, Op.QUIT_APP,
     Op.SWITCH_APP, Op.SWITCH_WINDOW, Op.CLICK_ELEMENT, Op.COPY_SELECTION, Op.PASTE_CLIPBOARD,
-    Op.SELECT_TEXT, Op.SHOW_CONTEXT_MENU, Op.HOVER_ELEMENT, Op.DRAG_ELEMENT, Op.PRESS_SHORTCUT
+    Op.SELECT_TEXT, Op.SHOW_CONTEXT_MENU, Op.HOVER_ELEMENT, Op.DRAG_ELEMENT, Op.PRESS_SHORTCUT,
+    Op.MENU_ITEM_SELECT,                                    # DECISIONS.md #75b: only with a menu_index (boundary)
 })
 QUIT_GOAL_OBSERVE_BUNDLE = "com.apple.finder"   # always running; never the app that was just quit
 MAX_OBSERVE_ATTEMPTS = 3            # re-observation while the UI settles is not an action

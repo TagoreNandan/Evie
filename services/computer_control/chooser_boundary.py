@@ -75,8 +75,11 @@ def validate_output(raw: Any, chooser_input: ChooserInput, observation: Observat
     if not checked.ok or not isinstance(checked.decision, ValidatedAction):
         return checked
     action = checked.decision
-    if action.op not in CHOOSER_OPS:
+    menu_command = action.op is Op.MENU_ITEM_SELECT and action.menu_index is not None     # DECISIONS.md #75b
+    if action.op not in CHOOSER_OPS and not menu_command:
         return ChooserValidation(ok=False, error=f"UNSUPPORTED_OPERATION: {action.op.value}")
+    if menu_command and (require_obs_id and action.obs_id is None):
+        return ChooserValidation(ok=False, error="OBS_ID_REQUIRED_FOR_TARGET")
     if action.target_index is not None:
         if require_obs_id and action.obs_id is None:
             return ChooserValidation(ok=False, error="OBS_ID_REQUIRED_FOR_TARGET")

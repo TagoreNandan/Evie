@@ -1685,7 +1685,7 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   (menus off too: a fixture state, not #75a).
 - **Status:** IMPLEMENTED and TESTED; the read is opt-in and unused by the runtime, so no live behaviour changed.
 
-### 75b. PROPOSED (not implemented; owner to approve): natural phrasing → verb family + live vocabulary
+### 75b. Natural phrasing → verb family + live menu vocabulary
 
 - **Target:** the v3 rows the router calls `NOT_A_COMMAND` (73 in the #75a run, the 65 seen earlier plus Finder rows
   whose window read degraded; 66 should act, 7 must be refused or match nothing). By expected action type: 57 menu
@@ -1734,7 +1734,59 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   floor; ambiguity question; toggle reply; submenu containers and one-word titles never matched by containment;
   personal menus never matched); front-door ordering (dictation, compound, confirmation unchanged); `menu_index`
   validation; replay after "yes" by path, refused if the item changed; NONE phrases propose nothing; v3 re-score.
-- **Status:** PROPOSED. No code until the owner approves.
+- **Owner ruling (10 Dec): approved as proposed,** plus: every proposal logs its match type as a code, and a
+  confirmed menu proposal replays by exact path through the gate.
+- **Implemented:**
+  - `services/computer_control/menu_vocabulary.py` (pure): `match_menu` → exact / all-words / overlap / ambiguous /
+    toggle / none over enabled commands (no submenu containers; in History/Bookmarks/Recent-type menus only items with
+    a shortcut). Overlap is scored on non-verb words (floor 0.5); a one-word title must be all the phrase says
+    ("make this bold" → Bold; "show the mailbox list" ↛ Lists).
+  - Router front door: a phrase `classify()` does not know goes to `menu_family` (window phrasings that are standard
+    menu titles: "hide/minimize this window" → Minimize, "make this window full screen" → Enter Full Screen, "zoom the
+    window" → Zoom; matched against the menus directly, since "enter …" is a typing verb in the grammar), else
+    `verb_family` ("bring up / pull up / switch over to X" → open; "I need / I want X" → open and "shut down X" → quit
+    only when X names an installed app; "go down/up a bit" → scroll), else `_menu_route` with `include_menus=True`.
+  - `_menu_route`: logs `1 MENU_MATCH kind=exact|all-words|overlap|ambiguous|toggle|none|refused`. Exact → a session
+    with `_MenuChooser` (tier 1; the gate decides). All-words / overlap → the gate is checked first (a BLOCK is
+    `MENU_REFUSED`, never proposed), then "Did you mean <Menu › Item>?" (`PendingClick` with `menu_path`). Ambiguous →
+    a spoken question naming them, nothing runs. Toggle → `MENU_ALREADY`. Proposals, toggles, ambiguity and refusals
+    write an audit row.
+  - Replay after "yes": `_MenuChooser(pending.menu_path)` on a fresh read with menus: exactly that path or
+    `CONFIRMED_TARGET_GONE`; then the gate (a MEDIUM item asks again: "Do you want me to choose File › Move to
+    Trash?", replayed with `risk_confirmed`).
+  - A click whose label is not in the window (`CONTROL_NOT_FOUND`) tries exact menu titles.
+  - #77 compounds: an unknown part is matched against the menus; only an exact title may run in a compound (else
+    `COMPOUND_REFUSED:MENU_<KIND>_IN_COMPOUND` / `NOT_A_COMMAND`).
+  - `ValidatedAction.menu_index` (validated: `menu_item_select` only, not with `target_index`, in range); the session
+    resolves it against `menu_targets`; `validate_output` admits `menu_item_select` only with a `menu_index`;
+    `ORCHESTRATABLE` + `MENU_ITEM_SELECT`; `ObserveCommand.include_menus` through the worker; service and `reply_for`
+    speak `spoken_question`.
+- **Expectation changes (were: ORCHESTRATABLE == CHOOSER_OPS):** `test_chooser_ops_are_exactly_the_live_validated_
+  orchestratable_ops`, `test_no_new_operations` → `ORCHESTRATABLE - {MENU_ITEM_SELECT} == CHOOSER_OPS`; the worker
+  protocol test's observe command now carries `include_menus: False`; the e2e test's fake `_observe` accepts
+  `include_menus`; `menu_vocabulary` classified PURE.
+- **Grammar first (unchanged):** "move this to the trash" stays the grammar's `FILES_NOT_ENABLED` (v3 row 38).
+- **Tests:** `tests/test_menu_vocabulary.py` (36; 35 failed on the previous code; 1 guard passed). Two tests adjusted
+  before the code was final: the disabled-item test now checks the item is never matched (with Zoom Out disabled,
+  "zoom out" fairly asks between Zoom In and Zoom); the gate test uses "put this in the trash" without Empty Trash
+  (with it, "trash" ties both and Evie asks, the safe outcome). Suite **2930 passed**.
+- **v3 offline (`score_v3.py`), one pass each, by match type:**
+  - **Apps read in the background** (as earlier scores): 24 PASS + 1 PASS_CONFIRM = **25/124**; all-words 0 rows,
+    because 25-65 % of menu items read disabled in the background (#75a).
+  - **`--front` (each app brought to the front for its one read; focus only, nothing pressed): 46/124** (30 PASS + 16
+    after a "Did you mean …?"). fast path 47 rows (18 PASS); **all-words 10 (10 PASS_CONFIRM)**; **overlap 11 (6
+    PASS_CONFIRM, 5 WRONG_PROPOSAL)**; **exact 9 (6 PASS, 2 WRONG_ACTION, 1 FAIL)**; ambiguous 3; toggle 2 (rows 32,
+    34: the path bar and sidebar were already showing); none 32 (3 are NONE rows that pass). **False actions on
+    must-refuse/NONE rows: 0.**
+  - The 2 exact WRONG_ACTIONs are rows 10-11 ("minimize/hide this window" → Window › Minimize, the same effect; v3
+    expects P8 front window): an amendment question for the owner, not changed here.
+  - The 33 failing menu-target rows, checked in a second front read: **12** the item exists but is disabled in the
+    state at read time (no selection / no document focused: v3's per-row setups were not applied offline); **5**
+    missing (4 toggles in the other state, Calendar's New Event or Reminder); **16** enabled but not matched (e.g. one-
+    word titles: "show me the downloads folder" vs Downloads; synonyms: "italicise", "new document" vs New).
+  - Read state varies between passes: a later TextEdit read matched "make this bold" (Bold) and "show the fonts"
+    (Show Fonts) that the scoring pass did not. These numbers are one offline pass, not medians.
+- **Status:** IMPLEMENTED and TESTED; not run live.
 
 ### 75b-pre. v3 amendment 1 (before #75b)
 

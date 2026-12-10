@@ -134,7 +134,7 @@ class TestEndToEndVoiceDispatchPipeline(unittest.TestCase):
         worker.act.side_effect = _custom_act
 
         # Observation router logic mock
-        def _observe(bundle_id=None, frontmost=False):
+        def _observe(bundle_id=None, frontmost=False, include_menus=False):    # #75b: the menu route asks for menus
             active = current_active_app["bundle"]
             if frontmost or bundle_id is None:
                 return ObserveResult(status="OK", observation=_make_obs(active, active))

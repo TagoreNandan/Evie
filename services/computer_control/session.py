@@ -45,6 +45,7 @@ from services.computer_control.models import (
     _Strict,
 )
 from services.computer_control.resolver import TargetSpec, resolve
+from services.computer_control.models import ResolutionMethod, ResolvedTarget
 from services.computer_control.verification import GoalCheck
 
 
@@ -357,7 +358,10 @@ class ComputerControlSession:
     def _resolve_and_gate(self, action: ValidatedAction, obs: Observation) -> Optional[ActionRequest]:
         self._to(SessionState.RESOLVING, "resolve", op=action.op)
         target = None
-        if get_definition(action.op).requires_target:
+        if action.menu_index is not None:                     # DECISIONS.md #75b: validated against menu_targets
+            target = ResolvedTarget(target=obs.menu_targets[action.menu_index], method=ResolutionMethod.EXACT,
+                                    obs_id=obs.obs_id)
+        elif get_definition(action.op).requires_target:
             outcome = resolve(obs, TargetSpec(obs_id=obs.obs_id, index=action.target_index))
             if outcome.kind == "STALE":
                 self.attempts += 1

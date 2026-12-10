@@ -17,7 +17,8 @@ PACKAGE = Path(cc.__file__).parent
 PURE = {"__init__", "models", "actions", "provenance", "resolver", "gate", "chooser", "fast_path",
         "verification", "session", "runtime", "observer", "frontmost", "executor", "orchestrator",
         "chooser_boundary", "hardening", "audit", "planner", "goal_orchestrator", "voice_adapter",
-        "chat_adapter", "hardware_adapter", "container", "classifier", "context", "response_policy", "goal_memory", "assistant_context", "assistant_intelligence", "selector", "semantic_grounder"}
+        "chat_adapter", "hardware_adapter", "container", "classifier", "context", "response_policy", "goal_memory", "assistant_context", "assistant_intelligence", "selector", "semantic_grounder",
+        "menu_vocabulary"}                                    # DECISIONS.md #75b: pure matcher
 
 PYOBJC_MODULES = {"macos_probe", "macos_ax"}
 MUTATING = "macos_actions"            # the ONLY module allowed to mutate UI (inherits PyObjC access from macos_ax)

@@ -26,10 +26,10 @@ from dataclasses import dataclass, replace
 from services.computer_control.chooser import AppRef, AskDecision, BlockedDecision, ChooserInput, ValidatedAction, build_input
 from services.computer_control.chooser_boundary import ChooserOutcome, FastPathChooser, _checked, validate_output
 from services.computer_control.fast_path import (_TEXT, FastPathResult, _name, _targets_for, app_proposal_for,
-                                                 control_name, fast_path, proposal_for)
+                                                 click_label, control_name, fast_path, proposal_for)
 from services.computer_control.gate import CONFIRM_PREFIX, context_for, derive_allowed_apps, evaluate
-from services.computer_control.models import (ActionStatus, GateOutcome, Op, ResolutionMethod, ResolvedTarget,
-                                              normalize_voice_transcript)
+from services.computer_control.models import (ActionStatus, GateOutcome, NoArgs, Op, ResolutionMethod, ResolvedTarget,
+                                              normalize, normalize_voice_transcript)
 from services.computer_control.orchestrator import POST_ACTION_READ_S, Orchestrator
 from services.computer_control.session import ActiveSessionSlot, ComputerControlSession, SessionConflict
 from services import debug_transcripts
@@ -315,6 +315,8 @@ def reply_for(summary: Dict[str, Any]) -> str:
                 "CONFIRMATION_TOO_QUIET_DROPPED": "I still didn't hear a clear yes, so I did nothing.",
                 "DICTATION_REFUSED": DICTATION_REFUSED_REPLY,                          # DECISIONS.md #62
                 "COMPOUND_REFUSED": "Part of that is something I can't do, so I did nothing.",   # #77
+                "MENU_ALREADY": "It's already like that, so I did nothing.",                       # #75b
+                "MENU_REFUSED": "I won't do that one, so I did nothing.",
                 "IDENTITY_NOT_VERIFIED": "Computer control isn't available in this runtime.",
                 "UNAVAILABLE": "Computer control isn't available here.",
                 "OBSERVE_FAILED": "I couldn't read the screen, so I did nothing."}.get(status, "I did nothing.")
@@ -322,7 +324,8 @@ def reply_for(summary: Dict[str, Any]) -> str:
     if state == "DONE_VERIFIED" or (state == "DONE_UNVERIFIED" and summary.get("actions")):
         return "Done."
     if state in ("ASKING", "CLARIFICATION_NEEDED"):
-        return question_for(summary.get("ask_reason"), summary.get("searched_app"))
+        return summary.get("spoken_question") or summary.get("confirm_question") or \
+            question_for(summary.get("ask_reason"), summary.get("searched_app"))           # #75b
     if state == "CANCELLED":
         return "Stopped."
     reason = summary.get("stop_reason") or ""
@@ -380,6 +383,8 @@ def spoken_app_name(app) -> Optional[str]:
 def risk_question(target) -> str:
     """DECISIONS.md #54: "Do you want me to click Send?" for a MEDIUM action. The label is the control's own (as
     #50's "Did you mean X?"), spoken and never logged."""
+    if getattr(target, "menu_path", ()):                     # DECISIONS.md #75b: a menu command is chosen, not clicked
+        return f"Do you want me to choose {_spoken_text(' › '.join(target.menu_path), 120)}?"
     label = _spoken_text(target.label or control_name(target), 60)
     return f"Do you want me to click {label}?" if label else "Do you want me to click that button?"
 
@@ -463,12 +468,70 @@ def _provider_proposal(cmd_text: str, obs):
     return next((t for t in obs.targets if t.index == d.candidates[0]), None)
 
 
+# DECISIONS.md #75b: verb families (data, generic). Rewrites to phrasings the grammar or the menu vocabulary know.
+# "<verb> <App>" forms rewrite only when the words name a known app (so "I need a break" is not "open a break").
+_APP_VERBS = re.compile(r"^(?:(?:could|can|would) you\s+)?(?:please\s+)?(?P<verb>bring up|pull up|switch over to|"
+                        r"i need|i want|shut down)\s+(?P<app>.+?)\s*(?:,?\s*please)?$", re.I)
+_UNCONDITIONAL_APP_VERBS = ("bring up", "pull up", "switch over to")
+_WINDOW_FAMILY = ((re.compile(r"^go\s+(down|up)(?:\s+a\s+(?:bit|little))?(?:\s+more)?$", re.I), r"scroll \1"),)
+# Window phrasings whose canonical form is a standard menu title: matched against the menus directly (never back
+# through the grammar, where "enter ..." means typing).
+MENU_FAMILY = ((re.compile(r"^(?:minimi[sz]e|hide)\s+(?:this|the)\s+window$", re.I), "minimize"),
+               (re.compile(r"^make\s+(?:this|the)\s+window\s+full\s*screen$", re.I), "enter full screen"),
+               (re.compile(r"^zoom\s+(?:this|the)\s+window$", re.I), "zoom"))
+
+
+def menu_family(command: str) -> Optional[str]:
+    """DECISIONS.md #75b: the menu title a window phrasing means ("hide this window" → "minimize"), else None."""
+    text = re.sub(r"\s+", " ", (command or "").strip().rstrip(".!?")).strip()
+    return next((canonical for pattern, canonical in MENU_FAMILY if pattern.match(text)), None)
+
+
+def verb_family(command: str, app_names: Sequence[str] = ()) -> Optional[str]:
+    """DECISIONS.md #75b: the canonical phrasing for a known verb family, else None."""
+    text = re.sub(r"\s+", " ", (command or "").strip().rstrip(".!?")).strip()
+    m = _APP_VERBS.match(text)
+    if m:
+        verb, app = m.group("verb").lower(), m.group("app").strip()
+        known = normalize(app) in {normalize(n) for n in app_names if n}
+        if verb in _UNCONDITIONAL_APP_VERBS or known:
+            return f"{'quit' if verb == 'shut down' else 'open'} {app}"
+        return None
+    for pattern, canonical in _WINDOW_FAMILY:
+        if pattern.match(text):
+            return pattern.sub(canonical, text)
+    return None
+
+
+class _MenuChooser:
+    """DECISIONS.md #75b: chooses exactly the menu command with this path in a FRESH read (with menus), then DONE.
+    The decision is validated against that read; the gate, verification and audit apply downstream as for any action."""
+
+    def __init__(self, path: Tuple[str, ...]):
+        self.path = tuple(path)
+
+    def choose(self, u, o, recent=(), step=1, allowed_apps=()):
+        from services.computer_control.menu_vocabulary import find_by_path
+        ci = build_input(u, o, recent, step, 0, allowed_apps)
+        if any(r.status == "SUCCESS" for r in recent):
+            return _checked("fast_path", {"status": "DONE"}, ci, o, "menu")
+        t = find_by_path(o.menu_targets, self.path)
+        if t is None:
+            return _checked("fast_path", {"status": "BLOCKED", "reason": "CONFIRMED_TARGET_GONE"}, ci, o, "menu")
+        checked = validate_output({"status": "ACTION", "op": Op.MENU_ITEM_SELECT.value, "args": {},
+                                   "obs_id": ci.obs_id, "menu_index": t.index}, ci, o)
+        if not checked.ok:
+            return _checked("fast_path", {"status": "BLOCKED", "reason": "CONFIRMED_TARGET_INVALID"}, ci, o, "menu")
+        return ChooserOutcome(source="fast_path", decision=checked.decision, rule="menu")
+
+
 # DECISIONS.md #77: grammar refusals that do not depend on the screen, and chooser outcomes left to run time in a
 # compound pre-check (a later part's control may appear only after an earlier part runs).
 _TEXT_REFUSAL = re.compile(r"(?:_NOT_ENABLED|_NOT_BUILT|_REMOVED)$|^DESTRUCTIVE|^SECURE")
 _LEFT_TO_RUN_TIME = frozenset({"CONTROL_NOT_FOUND", "NO_TEXT_TARGET", "NO_SCROLLABLE_AREA", "TARGET_NOT_FOUND",
                                "CONTROL_DISABLED", "UNRESOLVED_REFERENCE"})
 _CLICK_COMMAND = re.compile(r"^\s*(?:click|select|press|tap)\s+(?:on\s+)?\S", re.I)
+_CLICK_COMMAND_TARGET = re.compile(r"^\s*(?:click|select|press|tap)\s+(?:on\s+)?(?P<target>.+)$", re.I)   # #75b
 
 
 def _finished(res: Any) -> bool:
@@ -492,6 +555,7 @@ class PendingClick:
     quiet_reasked: bool = False     # #70: a too-quiet "yes" has already been re-asked once
     parts: Tuple[str, ...] = ()     # #77: a compound utterance asked about up front; a yes runs all of it
     confirm_parts: Tuple[int, ...] = ()     # #77: the parts whose MEDIUM risk that yes approves
+    menu_path: Tuple[str, ...] = ()         # #75b: a menu command, replayed by exactly this path
 
 
 class _ConfirmedChooser:
@@ -629,6 +693,70 @@ class ComputerControlRuntime:
         }
         return combined
 
+    def _menu_route(self, cmd_text: str, installed, exact_only: bool = False) -> Optional[Dict[str, Any]]:
+        """DECISIONS.md #75b: the phrase against the front app's menu commands. Logs `1 MENU_MATCH kind=<kind>`.
+        exact_only (a click whose label is not in the window): None unless an exact title matched."""
+        from services.computer_control.menu_vocabulary import display, match_menu
+        pre = self._observe(frontmost=True, include_menus=True)
+        if pre.status != "OK" or pre.observation is None:
+            return None if exact_only else self._observe_failed(pre, None)
+        obs = pre.observation
+        m = match_menu(cmd_text, obs.menu_targets, exact_only=exact_only)
+        if exact_only and m.kind != "exact":
+            return None
+
+        def logged(kind):
+            print(f"1 MENU_MATCH kind={kind}", flush=True)
+
+        if m.kind == "none":
+            logged("none")
+            return {"status": "NOT_A_COMMAND", "normalized_transcript": cmd_text}
+        targets = [obs.menu_targets[i] for i in m.indices]
+        if m.kind == "toggle":
+            logged("toggle")
+            self._audit_menu(targets[0], obs, "MENU_ALREADY")
+            return {"status": "MENU_ALREADY", "stop_reason": "MENU_ALREADY", "actions": []}
+        if m.kind == "ambiguous":
+            logged("ambiguous")
+            self._audit_menu(None, obs, "CHOOSER_ASK:AMBIGUOUS_MENU")
+            question = f"I found {' and '.join(display(t) for t in targets)}. Say the one you want."
+            return {"status": "SESSION_ENDED", "final_state": "ASKING", "ask_reason": "AMBIGUOUS_MENU",
+                    "stop_reason": "CHOOSER_ASK:AMBIGUOUS_MENU", "actions": [],
+                    "spoken_question": _spoken_text(question, 200)}
+        t = targets[0]
+        allowed = derive_allowed_apps(cmd_text, obs.frontmost, obs.running_apps, installed_apps=installed) or \
+            frozenset({obs.app.bundle_id})
+        g = evaluate(context_for(Op.MENU_ITEM_SELECT, NoArgs(),
+                                 ResolvedTarget(target=t, method=ResolutionMethod.EXACT, obs_id=obs.obs_id), obs, allowed))
+        if g.outcome is GateOutcome.BLOCK and m.kind != "exact":   # never propose what the gate would refuse
+            logged("refused")
+            self._audit_menu(t, obs, f"{g.risk.value}:{g.reason}")
+            return {"status": "MENU_REFUSED", "stop_reason": f"MENU_REFUSED:{g.reason}", "actions": []}
+        logged(m.kind)
+        if m.kind == "exact":
+            return self._session(cmd_text, obs, obs.app.bundle_id, installed, _MenuChooser(t.menu_path),
+                                 include_menus=True)
+        self.pending = PendingClick(app=obs.app.bundle_id, name=display(t), role=t.role, display=display(t),
+                                    reason=f"MENU_{m.kind.upper().replace('-', '_')}",
+                                    expires_at=self.clock.now() + CONFIRM_TTL_S, op=Op.MENU_ITEM_SELECT,
+                                    menu_path=tuple(t.menu_path))
+        self._audit_menu(t, obs, "CHOOSER_ASK:CONFIRM_MENU")
+        return {"status": "SESSION_ENDED", "final_state": "ASKING", "ask_reason": "CONFIRM_MENU",
+                "stop_reason": "CHOOSER_ASK:CONFIRM_MENU", "actions": [],
+                "confirm_question": f"Did you mean {_spoken_text(display(t), 160)}?"}
+
+    def _audit_menu(self, target, obs, reason: str) -> None:
+        """#75b: a menu outcome that runs nothing still writes one audit row (as #65/#68)."""
+        if self.step_log is None:
+            return
+        try:
+            from services.computer_control.audit import record_for_decision
+            self.step_log.write(record_for_decision(f"cc-{uuid.uuid4().hex[:12]}", 1, "fast_path",
+                                                    Op.MENU_ITEM_SELECT.value, target, obs.app, "ASKING", reason,
+                                                    obs=obs))
+        except Exception:
+            print("1 AUDIT_WRITE_FAILED MENU", flush=True)
+
     def _installed(self) -> List[AppRef]:
         try:
             return [AppRef(bundle_id=a.bundle_id, name=a.name) for a in self.worker.installed_apps()] \
@@ -649,21 +777,37 @@ class ComputerControlRuntime:
                     "sub_commands": parts}
 
         commands = [normalize_voice_transcript(p)[1] or p for p in parts]
+        commands = [menu_family(c) or verb_family(c, [a.name for a in installed]) or c for c in commands]  # #75b
+        menu_parts = set()
         for i, cmd in enumerate(commands, 1):                   # 1. the grammar, on the words alone
             fp = classify(cmd, installed_apps=installed)
             if fp is None and not _CLICK_COMMAND.match(cmd):
-                return refused(i, "NOT_A_COMMAND")
+                menu_parts.add(i)                               # #75b: decided against the menus below
+                continue
             if fp is not None and fp.kind == "STOP":
                 return refused(i, "STOP_IN_COMPOUND")
             reason = str((fp.decision or {}).get("reason") or "") if fp is not None and fp.kind == "DECISION" else ""
             if (fp.decision or {}).get("status") == "BLOCKED" and _TEXT_REFUSAL.search(reason):
                 return refused(i, reason)
-        pre = self._observe(frontmost=True)                     # 2. the chooser and the gate, on the screen now
+        pre = self._observe(frontmost=True, **({"include_menus": True} if menu_parts else {}))   # 2. on the screen now
         if pre.status != "OK" or pre.observation is None:
             return refused(0, "PRECHECK_OBSERVE_FAILED")
         obs = pre.observation
         confirms = []
         for i, cmd in enumerate(commands, 1):
+            if i in menu_parts:                                 # #75b: only an exact menu title may run in a compound
+                from services.computer_control.menu_vocabulary import display, match_menu
+                m = match_menu(cmd, obs.menu_targets)
+                if m.kind != "exact":
+                    return refused(i, "NOT_A_COMMAND" if m.kind == "none" else f"MENU_{m.kind.upper()}_IN_COMPOUND")
+                t = obs.menu_targets[m.indices[0]]
+                rt = ResolvedTarget(target=t, method=ResolutionMethod.EXACT, obs_id=obs.obs_id)
+                g = evaluate(context_for(Op.MENU_ITEM_SELECT, NoArgs(), rt, obs, frozenset({obs.app.bundle_id})))
+                if g.outcome is GateOutcome.BLOCK:
+                    return refused(i, g.reason)
+                if g.outcome is GateOutcome.ASK and g.reason.startswith(CONFIRM_PREFIX):
+                    confirms.append((i, f"choose {_spoken_text(display(t), 120)}"))
+                continue
             d = choose(cmd, obs, installed_apps=installed).decision
             if isinstance(d, BlockedDecision) and d.reason not in _LEFT_TO_RUN_TIME:
                 return refused(i, d.reason)
@@ -745,6 +889,13 @@ class ComputerControlRuntime:
             return {"status": "IDENTITY_NOT_VERIFIED", "reasons": reasons}
         if pending.parts:                                       # DECISIONS.md #77: the whole compound utterance
             return self._run_parts(list(pending.parts), confirmed=pending.confirm_parts)
+        if pending.menu_path:                                   # DECISIONS.md #75b: by exact path, through the gate
+            pre = self._observe(bundle_id=pending.app, include_menus=True)
+            if pre.status != "OK" or pre.observation is None:
+                return self._observe_failed(pre, pending.app)
+            return self._session(f"choose {pending.display}", pre.observation, pending.app, [],
+                                 _MenuChooser(pending.menu_path), risk_confirmed=pending.risk_confirm,
+                                 include_menus=True)
         if pending.op in (Op.ACTIVATE_APP, Op.QUIT_APP):       # DECISIONS.md #69: the original verb, the real name
             verb = "quit" if pending.op is Op.QUIT_APP else "open"
             return self._run_single_command(f"{verb} {pending.display}", started=time.monotonic())
@@ -774,8 +925,22 @@ class ComputerControlRuntime:
                 if target_str and target_str.lower() not in ("on", "the", "a", "an"):
                     fp = FastPathResult(kind="DECISION", rule="click", decision={"status": "ACTION", "op": Op.CLICK_ELEMENT})
 
+        menu_phrase = menu_family(cmd_text) if fp is None else None      # DECISIONS.md #75b
+        if menu_phrase is not None:
+            ok, reasons = self.identity()
+            if not ok:
+                return {"status": "IDENTITY_NOT_VERIFIED", "reasons": reasons}
+            return self._menu_route(menu_phrase, installed)
+        if fp is None:                                          # DECISIONS.md #75b: verb families, then the menus
+            rewritten = verb_family(cmd_text, [a.name for a in installed])
+            if rewritten is not None:
+                cmd_text = rewritten
+                fp = classify(cmd_text, installed_apps=installed)
         if fp is None:
-            return {"status": "NOT_A_COMMAND", "raw_transcript": raw_transcript, "normalized_transcript": cmd_text}
+            ok, reasons = self.identity()
+            if not ok:
+                return {"status": "IDENTITY_NOT_VERIFIED", "reasons": reasons}
+            return self._menu_route(cmd_text, installed)
         if fp.kind == "STOP":
             current = self.slot.current
             if current is not None and not current.is_terminal:
@@ -822,6 +987,12 @@ class ComputerControlRuntime:
 
         summary = self._session(cmd_text, obs0, observe_bundle, installed, _InstalledChooser(),
                                 risk_confirmed=risk_confirmed)                 # #77: approved up front
+        if fp.rule == "click" and "CONTROL_NOT_FOUND" in str(summary.get("stop_reason") or ""):
+            m_click = _CLICK_COMMAND_TARGET.match(cmd_text)     # DECISIONS.md #75b: not in the window: exact menu title?
+            if m_click:
+                menu = self._menu_route(click_label(m_click.group("target")), installed, exact_only=True)
+                if menu is not None:
+                    return menu
         if summary.get("ask_reason") == "CONFIRM_TARGET":       # DECISIONS.md #50: remember what was proposed
             proposal = proposal_for(cmd_text, build_input(cmd_text, obs0))
             if proposal is not None:
@@ -845,7 +1016,7 @@ class ComputerControlRuntime:
         return summary
 
     def _session(self, cmd_text: str, obs0, observe_bundle: str, installed, session_chooser,
-                 risk_confirmed: bool = False) -> Dict[str, Any]:
+                 risk_confirmed: bool = False, include_menus: bool = False) -> Dict[str, Any]:
         print(f"3 CANDIDATES targets={len(obs0.targets)} app={obs0.app.bundle_id}", flush=True)   # #53
         allowed = derive_allowed_apps(cmd_text, obs0.frontmost, obs0.running_apps, installed_apps=installed) or frozenset({obs0.app.bundle_id})
         session = ComputerControlSession(f"cc-{uuid.uuid4().hex[:12]}", cmd_text, allowed, clock=self.clock,
@@ -863,7 +1034,8 @@ class ComputerControlRuntime:
                 if self.extra_checkpoint is not None:
                     self.extra_checkpoint(where, session)
 
-            orchestrator = Orchestrator(session, lambda bundle: self._observe(bundle_id=bundle), self._act,
+            menus = {"include_menus": True} if include_menus else {}          # DECISIONS.md #75b
+            orchestrator = Orchestrator(session, lambda bundle: self._observe(bundle_id=bundle, **menus), self._act,
                                         checkpoint=checkpoint, step_log=self.step_log,
                                         post_action_observe=lambda bundle: self._observe(       # #60
                                             bundle_id=bundle, settle=False, read_budget_s=POST_ACTION_READ_S))
@@ -894,7 +1066,7 @@ class ComputerControlRuntime:
             self.pending = PendingClick(app=observe_bundle, name=_name(target), role=target.role,
                                         display=target.label or control_name(target) or "", reason=result.ask_reason
                                         or "CONFIRM_MEDIUM", expires_at=self.clock.now() + CONFIRM_TTL_S, op=op,
-                                        risk_confirm=True)
+                                        risk_confirm=True, menu_path=tuple(target.menu_path))   # #75b
             confirm_question = risk_question(target)
         return {
             "status": "SESSION_ENDED", "session_id": session.session_id, "final_state": result.final_state.value,
