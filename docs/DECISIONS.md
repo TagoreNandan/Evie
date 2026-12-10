@@ -1454,4 +1454,26 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   allowed exactly one inherited environment variable; it now requires exactly these two (`EVIE_DEBUG_TRANSCRIPTS`,
   `EVIE_TRANSCRIPT_SESSION`), each only as "1".
 - **Tests:** `tests/test_transcript_session.py` (9; all fail on the previous code). Suite 2802 passed (was 2793).
+- **Status:** used once, live (owner's session, 10 Dec): 16 lines (n=1-16), all `TRANSCRIPT_SESSION` codes in
+  `service.out`, nothing run. Findings in #72. The file was deleted and the service restarted without the flag (see #72).
+
+### 72. A verb-only part after lead-in filler is merged with the next part; task 8 re-scoped in tasks_v2
+
+- **Findings from the #71 session (16 utterances):** "click reload this page" → "Click, reload this page." 4 times,
+  "Click reload this page." once, "So click, reload this page." once; "click list views" → "Click, list view.",
+  "Click list view." ×3, "Click, list, view."; "click gallery" → "Click gallery." / "Click Gallery." ×4, "Flip Gallery."
+  once. Checked through the command path: "Click, reload this page." already clicks (#41 drops the comma after a
+  leading verb); "So click, reload this page." did not (`UNRECOGNIZED_REQUEST`); "list view" is the exact label (tier 1,
+  no question); "Click, list, view." is `CONTROL_NOT_FOUND`. None of the 16 reproduces runs 2-4's `PARSED RELOAD` for
+  task 5 (no transcript in this session lacked "click").
+- **Owner ruling, implemented (`computer_control_router._merge_verb_only_part`, run inside `normalize_transcript`
+  before #41):** when the utterance starts with lead-in filler (#62's list) followed by a command verb and punctuation
+  ("so click, ...", "so, click, ..."), the fillers are dropped and the verb joins the next part, unless that part starts
+  with its own click verb ("so click, click OK" is unchanged). A target may start with any word ("reload this page").
+  A comma inside the target ("Click, list, view.") is not covered.
+- **tasks_v2 (`docs/benchmark/tasks_v2.md`, DRAFT):** only task 8 changes, to "click listing view" → "yes" (0.842 against
+  "list view", runner-up "icon view" 0.632; `chk` on live Finder: tier 3 "Did you mean list view?"). Tasks 5 and 9 keep
+  their phrases. v1 stays the record for runs 1-4.
+- **Tests:** `tests/test_verb_only_comma_merge.py` (14, using the session's exact strings): the 2 filler-merge cases fail
+  on the previous code; 12 pin strings that already worked and splits that must not change. Suite 2816 passed (was 2802).
 - **Status:** IMPLEMENTED and TESTED; not run live.

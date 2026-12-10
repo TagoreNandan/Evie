@@ -56,6 +56,29 @@ def split_compound_commands(utterance: str) -> List[str]:
     return commands if commands else [utterance.strip()]
 
 
+# DECISIONS.md #72: whisper wrote "So click, reload this page." for "click reload this page" (#71 session). A part that
+# is only a command verb after lead-in filler is merged with the next part (fillers dropped), unless the next part starts
+# with its own click verb ("so click, click OK": nothing changes). A target may start with any word ("reload this page").
+# A bare "click, ..." is already handled by #41 below.
+_MERGE_VERBS = ("click", "tap", "select", "press", "open", "switch", "activate", "launch", "quit", "close", "exit",
+                "scroll", "copy", "paste", "type", "write", "enter", "reload", "refresh")
+_CLICK_VERBS = ("click", "tap", "select", "press")
+_FILLER_THEN_VERB = re.compile(r"^((?:[a-z']+\s*[,;:.!?-]*\s+)+?)(" + "|".join(_MERGE_VERBS) + r")\s*[,;:.!?-]+\s*(\S.*)$")
+
+
+def _merge_verb_only_part(t: str) -> str:
+    m = _FILLER_THEN_VERB.match(t)
+    if not m:
+        return t
+    fillers = re.findall(r"[a-z']+", m.group(1))
+    if not fillers or any(w not in _LEAD_FILLERS for w in fillers):
+        return t
+    rest = m.group(3)
+    if (rest.split() or [""])[0].strip(",;:.!?-") in _CLICK_VERBS:
+        return t
+    return f"{m.group(2)} {rest}"
+
+
 _VERB_PUNCTUATION = re.compile(r"^((?:switch|change|go)(?:\s+back)?\s+to|[a-z]+)\s*[,;:.!?-]+\s*")
 
 
@@ -91,6 +114,8 @@ def normalize_transcript(text: str) -> str:
             if new_t and new_t != t:
                 t = new_t
                 changed = True
+
+    t = _merge_verb_only_part(t)                           # DECISIONS.md #72
 
     # DECISIONS.md #41: punctuation straight after the leading verb is dropped ("Open, calculator." -> "open
     # calculator"); whisper writes it, and it is never part of a command. Nothing later in the sentence changes.
