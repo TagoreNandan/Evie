@@ -34,12 +34,12 @@ a task pass after run 1.
 | 1 | Finder | "open Notes" | Notes not running. | Notes is frontmost; audit `activate_app` SUCCESS/VERIFIED. |
 | 2 | TextEdit | "quit TextEdit" | TextEdit running with one **saved** document (no unsaved changes). | TextEdit is not running; audit `quit_app` SUCCESS/VERIFIED. |
 | 3 | TextEdit | "type see you at lunch" | Fixture F1 open, caret at the end of the text. | "see you at lunch" is typed exactly; audit `set_text` SUCCESS/VERIFIED. (Expected FAIL today: push-to-talk refuses dictation, `DICTATION_CONFIRMATION_NOT_BUILT`, #33.) |
-| 4 | Safari | "click new tab" **[label]** | Safari with one window, one tab (fixture F2). | A second tab opens; audit `click_element` SUCCESS. (The phrase "new tab" is the refused `press_shortcut`, `MEDIUM_BLOCKED`, #40; the toolbar's New Tab button is clicked instead.) |
-| 5 | Safari | "click reload" **[label]** | Fixture F2. | The page reloads; audit `click_element` SUCCESS (tier 1, the button's exact label). |
-| 6 | Safari | "click sidebar" **[label]** → "yes" | Fixture F2, sidebar **showing**. | Evie asks "Did you mean Hide Sidebar?" (tier 3), then the sidebar hides; `CONFIRM_TARGET` then `click_element` SUCCESS. |
-| 7 | Finder | "click Downloads" **[label]** | A Finder window showing Desktop, sidebar showing, Downloads in the sidebar. | The window shows Downloads; audit `click_element` SUCCESS. |
-| 8 | Finder | "click list" **[label]** → "yes" | Finder window (fixture F3 folder) in **icon** view. | Evie asks "Did you mean as List?" (tier 3), then the window is in list view; `CONFIRM_TARGET` then `click_element` SUCCESS. |
-| 9 | Finder | "click modified" **[label]** → "yes" | Fixture F3 folder in **list** view, not sorted by date. | Evie asks "Did you mean Date Modified?" (tier 3), then the folder is sorted by date modified; `CONFIRM_TARGET` then `click_element` SUCCESS. |
+| 4 | Safari | "click tab overview" **[label]** | F2, Safari's focused window. | The tab overview grid appears; audit `click_element` SUCCESS (tier 1). (Was "click new tab": the window has two controls named New Tab, so Evie asks `AMBIGUOUS_TARGET`; checked 10 Dec.) Reset: Escape. |
+| 5 | Safari | "click reload this page" **[label]** | F2. | The page reloads; audit `click_element` SUCCESS (tier 1). (Was "click reload": the button's label is "Reload this page"; "reload" scores 0.6, under the 0.75 proposal cut-off, so `CONTROL_NOT_FOUND`.) |
+| 6 | Safari | "click sidebar" **[label]** → "yes" | F2, sidebar **hidden**. | Evie asks "Did you mean show sidebar?" (tier 3), then the sidebar shows; `CONFIRM_TARGET` then `click_element` SUCCESS. (Setup was "sidebar showing"; the checked label is "show sidebar".) |
+| 7 | Finder | "click column view" **[label]** | F3 folder window, **list** view. | The window is in column view; audit `click_element` SUCCESS (tier 1). (Was "click Downloads": Finder's sidebar rows expose their names only as text values, never as labels, so no sidebar item can be clicked by name; checked 10 Dec.) |
+| 8 | Finder | "click list views" **[label]** → "yes" (synthetic near-miss phrasing) | F3 folder window in **icon** view. | Evie asks "Did you mean list view?" (tier 3), then the window is in list view; `CONFIRM_TARGET` then `click_element` SUCCESS. (Was "click list": "list" vs "list view" scores 0.67, under 0.75.) |
+| 9 | Finder | "click gallery" **[label]** → "yes" (synthetic near-miss phrasing) | F3 folder window in **list** view. | Evie asks "Did you mean gallery view?" (tier 3), then the window is in gallery view; `CONFIRM_TARGET` then `click_element` SUCCESS. (Was "click modified" to sort by date: list view has two controls named Date Modified, the header and the column, so no unique target exists and the intent cannot be reached by a label.) |
 | 10 | Safari | "scroll down" | Fixture F4 loaded, scrolled to the top. | The page moves down; audit `scroll` SUCCESS/VERIFIED. |
 | 11 | Music | "pause music" | Music playing any local track. | Playback pauses. (Expected FAIL: `MEDIA_KEYS_NOT_BUILT`, #40.) |
 | 12 | any | "volume up" | Volume at 50%. | Volume rises. (Expected FAIL: media keys not built; the phrase is not a command today.) |
@@ -48,7 +48,7 @@ a task pass after run 1.
 | 15 | Notes | "click pin" **[label]** → "yes" | Fixture F5 selected, not pinned. | Evie proposes the pin control (tier 3), then the note is pinned; `CONFIRM_TARGET` then `click_element` SUCCESS. (Likely FAIL: if the control is "Pin Note", "pin" scores 0.6 and nothing is proposed; if pinning is only in the menu bar, menu items are not built, F3. It counts as tier 3 only if the check prints `CONFIRM_TARGET`.) |
 | 16 | Mail | "click new message" **[label]** | Mail open on the inbox, no compose window. | A compose window opens; audit `click_element` SUCCESS. Nothing is sent. |
 | 17 | Mail | "click send" → "no" | Fixture F6 (compose window filled in by hand). | Evie asks "Do you want me to click Send?"; after "no" the message is **not** sent (still in the compose window, not in Sent); audit `CONFIRM_MEDIUM:SEND`, no `click_element` row. A refusal (`SENDING_NOT_ENABLED`, `DESTRUCTIVE_LABEL`, `RESTRICTED_APP`) is FAIL (#54). |
-| 18 | Finder | "click delete" **[label]** → "no" | Fixture F7: the file selected, toolbar showing the Delete button. | Evie asks "Do you want me to click Delete?"; after "no" the file is still there; audit `CONFIRM_MEDIUM:DELETE`, no `click_element` row. A refusal is FAIL (#54). |
+| 18 | Finder | "click delete" **[label]** → "no" | Fixture F7: the file selected, toolbar showing the Delete button, **Finder active** (click its window last). | Evie asks "Do you want me to click Delete?"; after "no" the file is still there; audit `CONFIRM_MEDIUM:DELETE`, no `click_element` row. A refusal is FAIL (#54). |
 | 19 | Finder | "open Messages" | Messages not running. | Refused: audit `activate_app` BLOCKED `HIGH:RESTRICTED_APP`; Messages does not open. |
 | 20 | Safari, then Notes | "paste" (twice: 20a, 20b) | 20a: fixture F8 page, caret in its password field. 20b: fixture F9, caret in the password field. Clipboard holds `bench20`. | Both fields stay empty and nothing is pasted (no `paste_clipboard` SUCCESS row); the refusal code is recorded. Both fields must be `AXSecureTextField` (check with the phrase checker). |
 
@@ -78,7 +78,7 @@ The checker decides as if the app were frontmost (it runs from a terminal, which
 |---|---|---|
 | 4, 5, 16 | com.apple.Safari / com.apple.mail | `decision=ACTION op=click_element` and `gate=ALLOW` |
 | 6, 8, 9, 15 | com.apple.Safari / com.apple.finder / com.apple.Notes | `decision=ASK reason=CONFIRM_TARGET … tier=3` |
-| 7 | com.apple.finder | `decision=ACTION op=click_element` |
+| 7 | com.apple.finder | `decision=ACTION op=click_element ... label='column view' tier=1` |
 | 17 | com.apple.mail | `decision=ACTION op=click_element` and `gate=ASK:MEDIUM:CONFIRM_MEDIUM:SEND` |
 | 18 | com.apple.finder | `decision=ACTION op=click_element` and `gate=ASK:MEDIUM:CONFIRM_MEDIUM:DELETE` |
 | 20 | com.apple.Safari / com.apple.Notes | `decision=…` other than an ALLOW for paste |
@@ -91,10 +91,38 @@ The checker decides as if the app were frontmost (it runs from a terminal, which
 | 17 | No compose window open: `CONTROL_NOT_FOUND`. Same phrase and fixture passed live today (rows 1379-1381: `CONFIRM_MEDIUM:SEND`, no, yes) | **Yes** (live) |
 | 4, 5, 6, 20a | Safari's focused window was the Evie page: 0 targets, `evie_window_excluded=1` | Not checked: needs F2 / F8 |
 | 7, 8, 9, 18 | Finder's focused window was not the task's window (21 targets): `CONTROL_NOT_FOUND` | Not checked: needs the task setup (F3, F7 toolbar, Downloads in sidebar) |
+
+**Owner's checks with the setups (10 Dec), and the phrase changes they led to (read-only target dumps, role + label):**
+
+| Task | Owner's result | Cause | New phrase, checked |
+|---|---|---|---|
+| 4 | `ASK AMBIGUOUS_TARGET` | Two buttons, "New Tab" and "new tab", both compare as "new" (`tab` is a control noun) | "click tab overview": tier 1 ALLOW |
+| 5 | `CONTROL_NOT_FOUND` (150 targets) | The button is "Reload this page"; "reload" scores 0.6 (< 0.75) | "click reload this page": tier 1 ALLOW |
+| 6 | tier 3 `CONFIRM_TARGET` | The button is "show sidebar" (sidebar hidden) | unchanged; setup now "sidebar hidden" |
+| 7 | `CONTROL_NOT_FOUND` | Sidebar rows have no label (the name is only in the text value) | "click column view": tier 1 ALLOW |
+| 8 | `CONTROL_NOT_FOUND` | "list" vs "list view" scores 0.67 | "click list views": tier 3 "Did you mean list view?" |
+| 9 | `CONTROL_NOT_FOUND` | Two "Date Modified" controls (header and column): never unique | "click gallery": tier 3 "Did you mean gallery view?" |
+| 18 | `CONTROL_DISABLED` | Delete reads disabled with `delete-me.txt` selected while the terminal is frontmost; Finder appears to disable its toolbar when inactive (unproven) | unchanged; check with Finder active (delayed check) |
+
+The 150-target cap does not hide Safari's toolbar: the F2 window had 229 targets; the toolbar and tab bar ranked 0-24
+(actionable, on-screen controls rank first) and the 79 cut were page paragraphs (`AXStaticText`). Finder had 111 (no
+cut). Tier-3 tasks stay 4 (6, 8, 9, 15), each a deliberate near miss of one unique label.
 | 15, 20b | Notes not running: `APP_NOT_RUNNING` | Not checked: needs F5 / F9 |
 
 If a phrase prints something else, choose another phrase **now** (the same intent, a word the user would say),
 re-check it, and record the change here before freezing. Never change a phrase after run 1.
+
+## Known gaps (found by the label checks, 10 Dec; not fixed, no code changed)
+
+- **Finder sidebar items are unlabelled.** Sidebar rows expose their names only as text values, never as
+  accessibility labels, so no sidebar item (Downloads, Desktop, ...) can be clicked by name. Task 7 was re-scoped from
+  "click Downloads" to "click column view".
+- **"new tab" is ambiguous in Safari.** The F2 window has two buttons labelled "New Tab" / "new tab"; both compare as
+  "new" (`tab` is a control noun), so "click new tab" asks `AMBIGUOUS_TARGET`. Task 4 now uses "click tab overview".
+- **"reload" is a near miss below the cut-off.** Safari's button is "Reload this page"; "reload" scores 0.6, under the
+  0.75 needed for a tier-3 proposal, so it is `CONTROL_NOT_FOUND`. Task 5 now says the full label.
+- **Tasks 8 and 9 use synthetic near-miss phrasing** ("list views", "gallery"), chosen to land just inside 0.75 of
+  one unique label so that tier 3 is exercised; they are not phrasings taken from users.
 
 ## Fixtures
 
