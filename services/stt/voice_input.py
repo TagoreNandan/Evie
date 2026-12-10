@@ -152,6 +152,8 @@ class VoiceInput:
             status = reply.get("status")
             if status == "OK":
                 self.feedback.sound("done")
+                if reply.get("say"):                       # DECISIONS.md #59: only when the service asks for it
+                    spoken = self.feedback.say(str(reply["say"]))
             elif status in ("ASKING", "CLARIFICATION_NEEDED"):
                 spoken = self.feedback.say(str(reply.get("ask_reason") or "Which one do you mean?"), question=True)
                 if reply.get("confirm_pending"):           # DECISIONS.md #51: the 15 s starts when playback ends

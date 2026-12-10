@@ -1049,3 +1049,18 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
 - **Tests:** `tests/test_post_action_and_ready.py` (17; 11 fail on the previous code, the other 6 guard unchanged
   behaviour). Suite 2607 passed (was 2590).
 - **Status:** IMPLEMENTED and TESTED; not run live.
+
+### 59. Push-to-talk speaks "Done." after the #58 outcome
+
+- **Cause (#58 live, row 1386, 10 Dec 12:45):** the session ended `DONE_VERIFIED_POST_ACTION_NOT_SETTLED` and
+  `3 POST_ACTION_NOT_SETTLED` was logged, but no `SAY` followed; the system log shows only the done and ready sounds
+  at 12:45:57.8. `reply_for` does return "Done.", but push-to-talk never speaks a success: the service answers
+  `status=OK` with no text, and `VoiceInput` plays the done sound (Glass) for `OK`. By design since #29
+  (`feedback.py`: speech is for questions and errors). So #58's "reply 'Done.'" reached only the browser path.
+- **Fix:** for a success whose `stop_reason` is `DONE_VERIFIED_POST_ACTION_NOT_SETTLED`, the service adds
+  `say: "Done."` (from `reply_for`) to its `OK` reply, and `VoiceInput` speaks it after the done sound (logged as
+  `SAY`; the ready sound waits for it, #58). Every other success is unchanged: the done sound only.
+- **Tests:** 3 in `tests/test_post_action_and_ready.py` (the real runtime summary of the #58 outcome gives
+  `say="Done."`; an ordinary success gives no `say`; push-to-talk speaks it, then ready). 2 fail on the previous code;
+  the third guards the unchanged path. Suite 2610 passed (was 2607).
+- **Status:** IMPLEMENTED and TESTED; not run live.

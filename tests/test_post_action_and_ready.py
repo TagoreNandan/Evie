@@ -189,3 +189,41 @@ def test_a_press_during_the_reply_is_taken_and_no_ready_sound_interrupts_it():
     vi.key_down(); vi.key_up()
     assert keys(events)[-1] == "PTT_DOWN action=START" and vi.ptt.capturing
     assert fb.sounds.count("start") == 2 and "ready" not in fb.sounds
+
+
+# --- DECISIONS.md #59: push-to-talk speaks "Done." after the #58 outcome (it played only the done sound) ---
+
+def _service_reply(monkeypatch, summary):
+    import json
+    from test_stt import service, start
+    svc, _ = service(monkeypatch)
+    start(svc)
+    monkeypatch.setattr("services.computer_control_router.handle", lambda t, source="ipc": summary)
+    return svc.handle_message(json.dumps({"op": "COMMAND", "session_id": "sess", "transcript": "yes"}).encode(),
+                              True, source="ptt")[0]
+
+
+def test_the_service_asks_push_to_talk_to_say_done_after_a_post_action_wait(tmp_path, monkeypatch):
+    run = Run(tmp_path, targets=SEND_PAD)
+    unsettled_after_an_action(monkeypatch, run)
+    run.say("click send")
+    summary = run.say("yes")                                 # the real runtime summary of the #58 outcome
+    reply = _service_reply(monkeypatch, summary)
+    assert reply["status"] == "OK" and reply["say"] == "Done."
+
+
+def test_an_ordinary_success_is_still_the_done_sound_only(tmp_path, monkeypatch):
+    run = Run(tmp_path)
+    summary = run.say("click add")
+    assert summary["final_state"] in ("DONE_VERIFIED", "DONE_UNVERIFIED")
+    reply = _service_reply(monkeypatch, summary)
+    assert reply["status"] == "OK" and "say" not in reply
+
+
+def test_push_to_talk_speaks_the_services_say_then_ready():
+    vi, fb, events = make(reply={"status": "OK", "say": "Done."})
+    vi.key_down(); vi.key_up()
+    assert fb.spoken == ["Done."] and fb.sounds[-2:] == ["done", "ready"]
+    tail = [e for e in events if isinstance(e, tuple) and e[0] in ("waited", "sound") and e[1] != "end"][-3:]
+    assert tail == [("sound", "done"), ("waited", "handle-1"), ("sound", "ready")]
+

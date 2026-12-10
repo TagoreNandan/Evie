@@ -344,11 +344,15 @@ class VoiceAutomationService:
                 pass
 
             if status == "SESSION_ENDED" and final_state in ("DONE_VERIFIED", "DONE_UNVERIFIED"):
+                # DECISIONS.md #59: a success is normally the done sound only; after a silent post-action wait
+                # (#58, DONE_VERIFIED_POST_ACTION_NOT_SETTLED) push-to-talk also speaks the reply ("Done.").
+                post_action_wait = summary.get("stop_reason") == "DONE_VERIFIED_POST_ACTION_NOT_SETTLED"
                 return {
                     "status": "OK",
                     "request_id": request_id,
                     "session_id": session_id,
                     "action_outcome": "EXECUTED",
+                    **({"say": computer_control_router.reply_for(summary)} if post_action_wait else {}),
                     "summary": summary,
                 }, True
 
