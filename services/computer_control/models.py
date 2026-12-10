@@ -269,11 +269,16 @@ def normalize_voice_transcript(transcript: Optional[str]) -> Tuple[str, str]:
     return raw, normalized
 
 
+# DECISIONS.md #70: typographic quotes compare equal to plain ones (Mail's "Don’t Save" vs whisper's "don't save")
+_QUOTES = str.maketrans({"\u2019": "'", "\u2018": "'", "\u201b": "'", "\u02bc": "'", "\u00b4": "'", "\u2032": "'",
+                         "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u201f": '"', "\u2033": '"'})
+
+
 def normalize(text: Optional[str]) -> Optional[str]:
-    """Exact-match normalisation: case-fold and collapse whitespace. No fuzzy matching."""
+    """Exact-match normalisation: case-fold, collapse whitespace, plain quotes (#70). No fuzzy matching."""
     if text is None:
         return None
-    return _WS.sub(" ", text).strip().casefold()
+    return _WS.sub(" ", text.translate(_QUOTES)).strip().casefold()
 
 
 def title_hash(title: str) -> str:

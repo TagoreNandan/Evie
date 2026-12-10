@@ -277,6 +277,8 @@ def reply_for(summary: Dict[str, Any]) -> str:
                 "CONFIRMATION_REFUSED": "Say yes with push-to-talk to confirm. I did nothing.",
                 "CONFIRMATION_EXPIRED": "That question expired, so I did nothing.",
                 "CONFIRMATION_REPEAT": "Please say yes or no.",                        # DECISIONS.md #55
+                "CONFIRMATION_TOO_QUIET": "I didn't hear that clearly. Please say yes or no.",   # #70
+                "CONFIRMATION_TOO_QUIET_DROPPED": "I still didn't hear a clear yes, so I did nothing.",
                 "DICTATION_REFUSED": DICTATION_REFUSED_REPLY,                          # DECISIONS.md #62
                 "IDENTITY_NOT_VERIFIED": "Computer control isn't available in this runtime.",
                 "UNAVAILABLE": "Computer control isn't available here.",
@@ -388,6 +390,9 @@ _YES_WORDS, _NO_WORDS = frozenset({"yes", "yeah", "yep"}), frozenset({"no", "nop
 _NEGATIONS = frozenset({"no", "nope", "not", "don't", "dont", "cancel", "stop", "wait"})
 
 
+CONFIRM_MIN_RMS_DBFS = -40.0     # DECISIONS.md #70: quieter confirmation "yes" answers are not accepted
+
+
 def confirmation_answer(said: str, leading: bool) -> Optional[str]:
     """"yes" / "no" / None for a normalized utterance; `leading` also accepts answers that start with yes/no."""
     if said in YES_PHRASES:
@@ -421,6 +426,7 @@ class PendingClick:
     expires_at: float
     op: Op = Op.CLICK_ELEMENT
     risk_confirm: bool = False      # #54: the yes approves the MEDIUM risk (the gate then allows that one action)
+    quiet_reasked: bool = False     # #70: a too-quiet "yes" has already been re-asked once
 
 
 class _ConfirmedChooser:
@@ -472,13 +478,13 @@ class ComputerControlRuntime:
         """Immediately resets active session state and releases the session slot lock."""
         self.slot.reset()
 
-    def run(self, utterance: str, source: str = "ipc") -> Dict[str, Any]:
+    def run(self, utterance: str, source: str = "ipc", input_rms: Optional[float] = None) -> Dict[str, Any]:
         """source: "ptt" for push-to-talk (the signed service's own microphone), anything else for IPC clients."""
         started = time.monotonic()
         parsed = parsed_commands(utterance)
         for command in parsed:                          # DECISIONS.md #62: verb class only, never the words
             print(f"1 PARSED verb={verb_class(command)}", flush=True)
-        confirmation = self._confirmation(utterance, source)
+        confirmation = self._confirmation(utterance, source, input_rms)
         if confirmation is not None:
             return self._done(confirmation, started)
         # DECISIONS.md #62 (#33): push-to-talk never types. VoiceInput checks the raw transcript; this checks what the
@@ -553,7 +559,8 @@ class ComputerControlRuntime:
         if self.pending is not None:
             self.pending = replace(self.pending, expires_at=self.clock.now() + CONFIRM_TTL_S)
 
-    def _confirmation(self, utterance: str, source: str) -> Optional[Dict[str, Any]]:
+    def _confirmation(self, utterance: str, source: str,
+                      input_rms: Optional[float] = None) -> Optional[Dict[str, Any]]:
         """DECISIONS.md #50: the reply to a pending "Did you mean X?". None = not a reply; run the utterance as usual
         (any other utterance drops the proposal)."""
         pending, self.pending = self.pending, None
@@ -579,6 +586,15 @@ class ComputerControlRuntime:
         elif source != "ptt":
             _confirm_answer("refused")
             outcome = {"status": "CONFIRMATION_REFUSED", "stop_reason": "CONFIRM_REQUIRES_PUSH_TO_TALK"}
+        elif input_rms is not None and input_rms < CONFIRM_MIN_RMS_DBFS:
+            # DECISIONS.md #70: a "yes" quieter than -40 dBFS (run 3's speech: -39.5 to -25.8) is not accepted; Evie
+            # re-asks once inside the same window; a second quiet "yes" drops the question.
+            print(f"1 CONFIRM_TOO_QUIET rms_dbfs={input_rms:.1f}", flush=True)
+            if not pending.quiet_reasked:
+                self.pending = replace(pending, quiet_reasked=True)
+                outcome = {"status": "CONFIRMATION_TOO_QUIET", "stop_reason": "CONFIRM_TOO_QUIET"}
+            else:
+                outcome = {"status": "CONFIRMATION_TOO_QUIET_DROPPED", "stop_reason": "CONFIRM_TOO_QUIET"}
         else:
             _confirm_answer("yes")
             outcome = self._run_confirmed(pending)
@@ -807,8 +823,8 @@ def get_runtime() -> Optional[ComputerControlRuntime]:
     return _RUNTIME
 
 
-def handle(command: str, source: str = "ipc") -> Dict[str, Any]:
+def handle(command: str, source: str = "ipc", input_rms: Optional[float] = None) -> Dict[str, Any]:
     runtime = get_runtime()
     if runtime is None:
         return {"status": "UNAVAILABLE", "reason": "NO_COMPUTER_CONTROL_RUNTIME"}
-    return runtime.run(command, source=source)
+    return runtime.run(command, source=source, input_rms=input_rms)

@@ -56,7 +56,9 @@ CONFIRM_BUNDLES = frozenset({"com.apple.systempreferences"})
 _FREE_IN_CONFIRM_BUNDLES = frozenset({Op.ACTIVATE_APP, Op.QUIT_APP, Op.SCROLL, Op.SCROLL_ELEMENT, Op.COPY_SELECTION})
 
 # DECISIONS.md #54: send and delete labels are MEDIUM and confirmable on a click; the rest stay HIGH and refused.
-CONFIRM_LEXICON = {"send": "SEND", "delete": "DELETE", "remove": "DELETE", "trash": "DELETE"}
+CONFIRM_LEXICON = {"send": "SEND", "delete": "DELETE", "remove": "DELETE", "trash": "DELETE",
+                   # DECISIONS.md #70: buttons that throw away unsaved work ask first (data, matched on normalised text)
+                   "don't save": "DISCARD", "dont save": "DISCARD", "do not save": "DISCARD", "discard": "DISCARD"}
 DESTRUCTIVE_LEXICON = (
     "buy", "pay", "purchase", "submit", "sign in", "log in",
     "allow", "install", "erase", "confirm", "unsubscribe", "share", "post",

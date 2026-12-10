@@ -1411,3 +1411,26 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   - Not changed, for the owner to rule: normalising curly apostrophes in labels (would make "click don't save" a direct
     tier-1 click); whether "Don’t Save" (discards a draft) should be a confirmable MEDIUM label like delete (#54); and
     a minimum input level for a confirmation answer (e.g. re-ask a "yes" quieter than -40 dBFS).
+
+### 70. Typographic quotes match plain ones; discard-type buttons ask first; a quiet "yes" is not accepted
+
+- **Cause (#69 live check, rows 1549-1550; run 2 rows 1466-1467):** in Mail's save sheet a click-verb utterance got
+  "Did you mean Don’t Save?" (the label's curly apostrophe made "don't save" a near miss), a press at -45.0 dBFS RMS was
+  decoded as "yes", and "Don’t Save" (LOW) discarded the draft. The owner did not recall issuing a click.
+- **Owner ruling, implemented (tests first: 20 of 25 failed on the previous code; 5 guard unchanged paths):**
+  1. **Quotes** (`models.normalize`, so every label and utterance comparison): ’ ‘ ‛ ʼ ´ ′ → ' and “ ” „ ‟ ″ → ".
+     "click don't save" is now an exact match for "Don’t Save". Side effect: `label_hash` (#66) of a label with curly
+     quotes changes ("Don’t Save": `142e08ce7f` before, `50deb5d10c` now); other labels are unchanged.
+  2. **Discard-type buttons are MEDIUM** (`gate.CONFIRM_LEXICON`, data): "don't save", "dont save", "do not save",
+     "discard" → `CONFIRM_MEDIUM:DISCARD` ("Do you want me to click Don’t Save?", #54 flow); "Delete Draft" was already
+     `CONFIRM_MEDIUM:DELETE`. Save, Cancel, Save Draft stay LOW.
+  3. **A quiet "yes" is not accepted** (`CONFIRM_MIN_RMS_DBFS = -40.0`; run 3's 42 utterances ranged -39.5 to -25.8):
+     `VoiceInput.last_rms` (#67's level) goes with the push-to-talk command (`input_rms`, service → router, only when
+     known); a "yes" quieter than -40 dBFS logs `1 CONFIRM_TOO_QUIET rms_dbfs=<x>` and Evie says "I didn't hear that
+     clearly. Please say yes or no." once, keeping the question in its original window; a second quiet "yes" drops it
+     ("I still didn't hear a clear yes, so I did nothing."). A quiet "no", and a "yes" with no known level (browser),
+     are unchanged.
+- **Tests:** `tests/test_quotes_discard_quiet_yes.py` (25: quotes ×5, exact "don't save", discard kinds ×5, LOW guards
+  ×3, the save sheet ask→yes and ask→no, quiet yes re-ask, clear yes after, second quiet yes drops, threshold -40.0 /
+  -40.1, quiet no, unknown level, and the level plumbing in VoiceInput and the service). Suite 2793 passed (was 2768).
+- **Status:** IMPLEMENTED and TESTED; not run live.

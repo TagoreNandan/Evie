@@ -93,14 +93,16 @@ class VoiceAutomationService:
         if voice is not None:
             voice.close()
 
-    def run_voice_command(self, text: str, session_id: Optional[str] = None) -> Dict[str, Any]:
+    def run_voice_command(self, text: str, session_id: Optional[str] = None,
+                          input_rms: Optional[float] = None) -> Dict[str, Any]:
         """A push-to-talk transcript takes exactly the browser's COMMAND path (identity, router, gate, audit).
         `session_id` is the session the voice input was opened for: a late utterance from a closed session never
         runs in the next one."""
         if self.active_session_id is None or (session_id is not None and session_id != self.active_session_id):
             return {"status": "ERROR", "error": "INVALID_SESSION"}
         raw = json.dumps({"op": "COMMAND", "session_id": self.active_session_id, "transcript": text,
-                          "request_id": f"ptt-{uuid.uuid4().hex[:12]}"}).encode("utf-8")
+                          "request_id": f"ptt-{uuid.uuid4().hex[:12]}",
+                          **({"input_rms": float(input_rms)} if input_rms is not None else {})}).encode("utf-8")
         with self._command_lock:
             return self.handle_message(raw, True, source="ptt")[0]
 
@@ -299,7 +301,10 @@ class VoiceAutomationService:
 
             target_b = getattr(self.runtime, "target_bundle_id", None) if self.runtime else None
             logger.info("VoiceAutomationService processing command (target_bundle_id=%r)", target_b)
-            summary = computer_control_router.handle(transcript, source=source)   # "ptt" may confirm (#50)
+            level = req.get("input_rms") if source == "ptt" else None     # DECISIONS.md #70: push-to-talk only
+            level = float(level) if isinstance(level, (int, float)) and not isinstance(level, bool) else None
+            summary = computer_control_router.handle(transcript, source=source,   # "ptt" may confirm (#50)
+                                                     **({"input_rms": level} if level is not None else {}))
 
             status = summary.get("status")
             final_state = summary.get("final_state")
@@ -453,10 +458,11 @@ def _make_voice_input(service: "VoiceAutomationService", settings):
     if service.engine is None:                              # DECISIONS.md #35: loaded once, kept across sessions
         service.engine = WhisperEngine()
     session_id = service.active_session_id
-    return VoiceInput(service.engine, SessionMic(), PushToTalk(settings.ptt_mode),
-                      lambda text: service.run_voice_command(text, session_id),
-                      is_busy=service._command_lock.locked, feedback=Feedback(voice=settings.tts_voice),
-                      on_question_spoken=service.confirm_question_spoken, panel=NativePanel())   # #56
+    vi = VoiceInput(service.engine, SessionMic(), PushToTalk(settings.ptt_mode),
+                    lambda text: service.run_voice_command(text, session_id, input_rms=vi.last_rms),   # #70
+                    is_busy=service._command_lock.locked, feedback=Feedback(voice=settings.tts_voice),
+                    on_question_spoken=service.confirm_question_spoken, panel=NativePanel())   # #56
+    return vi
 
 
 def read_key_events(service: "VoiceAutomationService", stream=None) -> None:

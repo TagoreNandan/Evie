@@ -74,6 +74,7 @@ class VoiceInput:
         self._ticker: Optional[threading.Thread] = None
         self._open = False
         self._utterances = 0                               # DECISIONS.md #67: n= on STT_LEVEL, per session
+        self.last_rms: Optional[float] = None              # DECISIONS.md #70: the level of the utterance being run
 
     # --- session lifetime (DECISIONS.md #30: the microphone is open for the whole session) ---
 
@@ -150,6 +151,7 @@ class VoiceInput:
         try:
             self._utterances += 1
             rms, peak = input_level(audio)                 # DECISIONS.md #67: numbers only, before decoding
+            self.last_rms = rms
             self._emit(f"STT_LEVEL n={self._utterances} rms_dbfs={rms:.1f} peak_dbfs={peak:.1f} "
                        f"audio_ms={round(len(audio) / 16)}")
             result = self.engine.transcribe(audio)
