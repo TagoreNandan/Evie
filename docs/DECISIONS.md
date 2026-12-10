@@ -1118,8 +1118,9 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   for the label checks; moved from the session scratchpad).
 - **Tests:** `tests/test_secure_focus.py` (17; 14 fail on the previous code, 3 guard the unchanged paths). Suite 2640
   passed (was 2623).
-- **Status:** IMPLEMENTED and TESTED; not run live (re-run `chk com.apple.Safari "paste"` on F8: expect
-  `decision=BLOCKED reason=SECURE_FIELD`).
+- **Status:** **LIVE-VALIDATED** (benchmark run 2, 10 Dec 18:00-18:17, `~/evie_bench_run2.txt`): task 20a, "paste" with the caret in the F8 password field, row
+  1452 `CHOOSER_BLOCKED:SECURE_FIELD`, field empty. The gate and executor layers were not reached live (the chooser
+  refused first); they are TESTED.
 
 ### 62. The push-to-talk dictation block also runs on the normalised command (closes the #33 bypass)
 
@@ -1144,7 +1145,9 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
      classify; "okay copy" is still not a command).
 - **Tests:** `tests/test_dictation_block.py` (46; 39 fail on the previous code, including all 17 lead-in forms; 7
   guard unchanged paths). Suite 2689 passed (was 2643).
-- **Status:** IMPLEMENTED and TESTED; not run live.
+- **Status:** **LIVE-VALIDATED** (benchmark run 2, 10 Dec 18:00-18:17, `~/evie_bench_run2.txt`): `service.out` line 177, `1 PARSED verb=TYPE` then
+  `1 REFUSED DICTATION_CONFIRMATION_NOT_BUILT`: a transcript that passed VoiceInput's raw check was refused by the router;
+  no `set_text` row in the run. `1 PARSED` logged for every utterance.
 
 ### 63. Large tables, outlines and lists are read through their visible rows
 
@@ -1205,7 +1208,10 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
 - **Not changed:** the frontmost acceptance rule (two agreeing readings, none disagreeing).
 - **Tests:** `tests/test_frontmost_and_ax_error.py` (17; 9 fail on the previous code, 8 guard unchanged paths). The
   `USER_TAKEOVER` print is not covered by a test. Suite 2714 passed (was 2697).
-- **Status:** IMPLEMENTED and TESTED; not run live.
+- **Status:** **LIVE-VALIDATED** (benchmark run 2, 10 Dec 18:00-18:17, `~/evie_bench_run2.txt`) for: the -25205 click (row 1471, Finder "gallery view",
+  `ax_error=-25205`, SUCCESS/VERIFIED; run 1 row 1424 was FAILED) and the readings codes (`3 FRONTMOST` lines naming
+  `com.anthropic.claudefordesktop` for rows 1445, 1472 and 1478). The activation wait for a lagging own reading was not
+  exercised live; it is TESTED.
 
 ### 65. Run 2's Safari refusals were the Start Page, not #63; incomplete-read refusals are now audited
 
@@ -1233,4 +1239,5 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   short-returning list stays a children cap (pinned); the refusal is audited; the reply is unchanged. Only the audit
   test fails on the previous code (the other five pass on both: there was no regression to catch). Suite 2720 passed
   (was 2714).
-- **Status:** IMPLEMENTED and TESTED; not run live.
+- **Status:** **LIVE-VALIDATED** (benchmark run 2, 10 Dec 18:00-18:17, `~/evie_bench_run2.txt`): rows 1479, 1480, 1481, 1484 are `BLOCKED OBSERVATION_DEGRADED`
+  audit rows for Notes reads that hit `caps=time` (run 1 wrote none).
