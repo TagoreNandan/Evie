@@ -6,6 +6,7 @@ Dictation ("type ...") is refused here until its read-back confirmation exists (
 a mis-heard dictation would be typed verbatim.
 """
 import math
+import statistics
 import resource
 import threading
 import time
@@ -76,6 +77,8 @@ class VoiceInput:
         self._open = False
         self._utterances = 0                               # DECISIONS.md #67: n= on STT_LEVEL, per session
         self.last_rms: Optional[float] = None              # DECISIONS.md #70: the level of the utterance being run
+        self._spoken_levels = []                           # DECISIONS.md #73: levels of this session's spoken utterances
+        self._median_before: Optional[float] = None
 
     # --- session lifetime (DECISIONS.md #30: the microphone is open for the whole session) ---
 
@@ -89,6 +92,7 @@ class VoiceInput:
             return code
         self._open = True
         self._utterances = 0
+        self._spoken_levels, self._median_before = [], None
         self.panel.idle(idle_text(self.ptt.mode))
         self._ticker = threading.Thread(target=self._tick_loop, daemon=True)
         self._ticker.start()
@@ -143,6 +147,10 @@ class VoiceInput:
 
     # --- one utterance ---
 
+    def session_median(self) -> Optional[float]:
+        """DECISIONS.md #73: median input level of this session's earlier spoken utterances (None below 3)."""
+        return self._median_before
+
     def _working(self) -> None:
         self._emit("WORKING")
         self.feedback.sound("working")
@@ -162,6 +170,9 @@ class VoiceInput:
                 self.panel.show(NOT_HEARD)
                 self.feedback.sound("refused")
                 return
+            # DECISIONS.md #73: the median of the EARLIER spoken utterances (no-speech presses excluded), then this one
+            self._median_before = statistics.median(self._spoken_levels) if len(self._spoken_levels) >= 3 else None
+            self._spoken_levels.append(self.last_rms)
             self.panel.show(result.text)                   # #56: shown on screen only, never logged
             if transcript_session.enabled():               # DECISIONS.md #71: written to the temp file, never run
                 from services.computer_control_router import parsed_commands, verb_class

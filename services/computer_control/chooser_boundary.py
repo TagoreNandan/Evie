@@ -131,6 +131,18 @@ def extract_steps(utterance: str) -> List[str]:
     if lowered.startswith("switch ") or lowered.startswith("switch to "):
         return [utterance]
 
+    # DECISIONS.md #74: in a click/tap command a comma is a pause inside the target ("click tab, overview"), not a step
+    # break, unless the next part starts with its own click verb. Digit/operator lists keep the split below.
+    if "," in utterance and re.match(r"^\s*(?:click|tap|select|press)\b", lowered) and not \
+            re.search(r";|\b(?:and\s+)?then\b", lowered):
+        pieces = [p.strip() for p in re.split(r",\s*", utterance) if p.strip()]
+        keys = {"plus", "add", "minus", "subtract", "multiply", "times", "divide", "slash", "equals", "equal", "zero",
+                "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "+", "-", "*", "/", "="}
+        if not all(all(w.lower() in keys or w.isdigit() for w in re.sub(r"^\s*(?:press|click|tap)\s+", "", p,
+                                                                         flags=re.I).split()) for p in pieces):
+            steps = [p.strip() for p in re.split(r",\s*(?=(?:click|tap|select|press)\b)", utterance, flags=re.I)]
+            return [s for s in steps if s]
+
     # 1. Split on commas, semicolons, or 'then' / 'and then'
     if "," in utterance or ";" in utterance or re.search(r"\b(?:and\s+)?then\b", utterance, re.IGNORECASE):
         raw_parts = re.split(r",\s*|\s+(?:and\s+)?then\s+|;\s*", utterance, flags=re.IGNORECASE)

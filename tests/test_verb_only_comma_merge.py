@@ -47,10 +47,10 @@ def test_click_gallery_is_still_the_tier_3_proposal(said):
     assert isinstance(ds[0], AskDecision) and ds[0].reason == "CONFIRM_TARGET"
 
 
-def test_a_comma_inside_the_target_is_not_covered_by_72():
-    """Pinned: "Click, list, view." (1 of 5 in the session) keeps failing; #72 only merges a verb-only part."""
+def test_a_comma_inside_the_target_is_covered_by_74():
+    """#74 (was pinned as CONTROL_NOT_FOUND under #72): "Click, list, view." now clicks "list view"."""
     _, ds = decisions("Click, list, view.")
-    assert isinstance(ds[0], BlockedDecision) and ds[0].reason == "CONTROL_NOT_FOUND"
+    assert clicked(ds[0]) and WINDOW[ds[0].target_index]["label"] == "list view"
 
 
 def test_a_misheard_verb_is_not_a_command():
@@ -66,5 +66,5 @@ def test_other_comma_utterances_are_unchanged(said, subs):
 
 
 def test_a_verb_only_part_followed_by_its_own_verb_is_not_merged():
-    """The rule merges only when the next part does not start with a verb; otherwise nothing changes."""
-    assert normalize_conversational_intent("So click, click OK.") == ["so click, click ok"]
+    """#72 does not merge it; #74 (was: unchanged, ["so click, click ok"]) splits before a part's own click verb."""
+    assert normalize_conversational_intent("So click, click OK.") == ["so click", "click ok"]

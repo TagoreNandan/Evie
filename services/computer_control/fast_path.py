@@ -335,17 +335,23 @@ class ClickProposal:
     reason: str         # NUMBER_WORD | HOMOPHONE | CLOSE_LABEL
 
 
+# DECISIONS.md #74: whisper puts commas/periods/hyphens at pauses inside a target ("Click tab, overview.", run 5;
+# "Click, list, view.", #71). Between target words (at least one side a letter, so "1.5x" stays) they become a space.
+_TARGET_PUNCTUATION = re.compile(r"(?:(?<=[^\W\d_])\s*[,.\-]+\s*(?=\w))|(?:(?<=\w)\s*[,.\-]+\s*(?=[^\W\d_]))")
+
+
 def click_label(rest: str) -> str:
     """The control name a click utterance asks for ("on the OK button" -> "ok")."""
+    rest = _TARGET_PUNCTUATION.sub(" ", rest)
     return _CONTROL_NOUNS.sub("", re.sub(r"^on\s+", "", _app_name(rest).rstrip(".!? "))).strip()
 
 
 def _compared(label: str) -> str:
-    return (spoken(label) or "").replace(" ", "")
+    return (spoken(label) or "").replace(" ", "").replace("-", "")      # #74: "wi fi" and "Wi-Fi" compare equal
 
 
 def _name(t) -> str:
-    return (control_name(t) or "").replace(" ", "")
+    return (control_name(t) or "").replace(" ", "").replace("-", "")
 
 
 def click_proposal(ci: "ChooserInput", label: str) -> Optional[ClickProposal]:

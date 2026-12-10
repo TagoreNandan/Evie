@@ -85,32 +85,33 @@ def ask_send(tmp_path):
 def test_a_quiet_yes_is_re_asked_and_nothing_runs(tmp_path, capsys):
     run = ask_send(tmp_path)
     pending = run.runtime.pending
-    out = run.runtime.run("yes", source="ptt", input_rms=-45.0)
+    out = run.runtime.run("yes", source="ptt", input_rms=-45.0, input_median=-33.6)    # #73: 11.4 dB below
     kept = run.runtime.pending
     assert out["status"] == "CONFIRMATION_TOO_QUIET" and run.worker.acts == []
     assert kept is not None and kept.quiet_reasked and (kept.app, kept.name, kept.expires_at) == \
         (pending.app, pending.name, pending.expires_at)                    # same question, same window
     assert router.reply_for(out) == "I didn't hear that clearly. Please say yes or no."
-    assert "1 CONFIRM_TOO_QUIET rms_dbfs=-45.0" in capsys.readouterr().out.splitlines()
+    assert "1 CONFIRM_TOO_QUIET rms_dbfs=-45.0 delta_db=-11.4" in capsys.readouterr().out.splitlines()
 
 
 def test_after_a_quiet_yes_a_clear_yes_clicks(tmp_path):
     run = ask_send(tmp_path)
-    run.runtime.run("yes", source="ptt", input_rms=-45.0)
-    run.runtime.run("yes", source="ptt", input_rms=-30.0)
+    run.runtime.run("yes", source="ptt", input_rms=-45.0, input_median=-33.6)
+    run.runtime.run("yes", source="ptt", input_rms=-30.0, input_median=-33.6)
     assert run.worker.acts == ["click_element"]
 
 
 def test_a_second_quiet_yes_drops_the_question(tmp_path):
     run = ask_send(tmp_path)
-    run.runtime.run("yes", source="ptt", input_rms=-45.0)
-    out = run.runtime.run("yes", source="ptt", input_rms=-44.0)
+    run.runtime.run("yes", source="ptt", input_rms=-45.0, input_median=-33.6)
+    out = run.runtime.run("yes", source="ptt", input_rms=-44.0, input_median=-33.6)
     assert out["status"] == "CONFIRMATION_TOO_QUIET_DROPPED" and run.runtime.pending is None and run.worker.acts == []
     assert "did nothing" in router.reply_for(out)
 
 
-@pytest.mark.parametrize("rms, acts", [(-40.0, ["click_element"]), (-40.1, [])])
+@pytest.mark.parametrize("rms, acts", [(-40.0, ["click_element"]), (-40.1, ["click_element"])])
 def test_the_threshold_is_minus_40_dbfs(tmp_path, rms, acts):
+    """#73 replaced #70's fixed -40 dBFS (was: -40.1 re-asked): with no session median only the -50 floor applies."""
     run = ask_send(tmp_path)
     run.runtime.run("yes", source="ptt", input_rms=rms)
     assert run.worker.acts == acts

@@ -47,6 +47,14 @@ def split_compound_commands(utterance: str) -> List[str]:
         return []
     pattern = r"\s+(?:and\s+then|after\s+that|then|and|also|plus|;|,)\s+"
     parts = re.split(pattern, utterance.strip(), flags=re.IGNORECASE)
+    # DECISIONS.md #74: a comma before a part that starts with its own click verb splits ("Click OK, click Cancel.")
+    split = [q for p in parts for q in re.split(r",\s*(?=(?:click|tap|select|press)\b)", p, flags=re.IGNORECASE)]
+    parts = []
+    for q in split:                                         # a filler-only piece ("So,") rejoins the next part (#72)
+        if parts and all(w in _LEAD_FILLERS for w in re.findall(r"[a-z']+", parts[-1].lower())):
+            parts[-1] = f"{parts[-1]}, {q}"
+        else:
+            parts.append(q)
     commands = []
     for p in parts:
         clean_p = p.strip()
@@ -415,7 +423,11 @@ _YES_WORDS, _NO_WORDS = frozenset({"yes", "yeah", "yep"}), frozenset({"no", "nop
 _NEGATIONS = frozenset({"no", "nope", "not", "don't", "dont", "cancel", "stop", "wait"})
 
 
-CONFIRM_MIN_RMS_DBFS = -40.0     # DECISIONS.md #70: quieter confirmation "yes" answers are not accepted
+# DECISIONS.md #73 (replaces #70's fixed -40 dBFS, which rejected run 5's genuine yeses): a "yes" is re-asked when it is
+# quieter than CONFIRM_FLOOR_DBFS, or more than CONFIRM_MAX_DROP_DB below the median of the session's earlier spoken
+# utterances (sent only once there are at least 3).
+CONFIRM_FLOOR_DBFS = -50.0
+CONFIRM_MAX_DROP_DB = 9.0
 
 
 def confirmation_answer(said: str, leading: bool) -> Optional[str]:
@@ -503,13 +515,14 @@ class ComputerControlRuntime:
         """Immediately resets active session state and releases the session slot lock."""
         self.slot.reset()
 
-    def run(self, utterance: str, source: str = "ipc", input_rms: Optional[float] = None) -> Dict[str, Any]:
+    def run(self, utterance: str, source: str = "ipc", input_rms: Optional[float] = None,
+            input_median: Optional[float] = None) -> Dict[str, Any]:
         """source: "ptt" for push-to-talk (the signed service's own microphone), anything else for IPC clients."""
         started = time.monotonic()
         parsed = parsed_commands(utterance)
         for command in parsed:                          # DECISIONS.md #62: verb class only, never the words
             print(f"1 PARSED verb={verb_class(command)}", flush=True)
-        confirmation = self._confirmation(utterance, source, input_rms)
+        confirmation = self._confirmation(utterance, source, input_rms, input_median)
         if confirmation is not None:
             return self._done(confirmation, started)
         # DECISIONS.md #62 (#33): push-to-talk never types. VoiceInput checks the raw transcript; this checks what the
@@ -584,8 +597,8 @@ class ComputerControlRuntime:
         if self.pending is not None:
             self.pending = replace(self.pending, expires_at=self.clock.now() + CONFIRM_TTL_S)
 
-    def _confirmation(self, utterance: str, source: str,
-                      input_rms: Optional[float] = None) -> Optional[Dict[str, Any]]:
+    def _confirmation(self, utterance: str, source: str, input_rms: Optional[float] = None,
+                      input_median: Optional[float] = None) -> Optional[Dict[str, Any]]:
         """DECISIONS.md #50: the reply to a pending "Did you mean X?". None = not a reply; run the utterance as usual
         (any other utterance drops the proposal)."""
         pending, self.pending = self.pending, None
@@ -611,10 +624,12 @@ class ComputerControlRuntime:
         elif source != "ptt":
             _confirm_answer("refused")
             outcome = {"status": "CONFIRMATION_REFUSED", "stop_reason": "CONFIRM_REQUIRES_PUSH_TO_TALK"}
-        elif input_rms is not None and input_rms < CONFIRM_MIN_RMS_DBFS:
-            # DECISIONS.md #70: a "yes" quieter than -40 dBFS (run 3's speech: -39.5 to -25.8) is not accepted; Evie
-            # re-asks once inside the same window; a second quiet "yes" drops the question.
-            print(f"1 CONFIRM_TOO_QUIET rms_dbfs={input_rms:.1f}", flush=True)
+        elif input_rms is not None and (input_rms < CONFIRM_FLOOR_DBFS or (
+                input_median is not None and input_rms - input_median < -CONFIRM_MAX_DROP_DB)):
+            # DECISIONS.md #70/#73: a too-quiet "yes" is not accepted; Evie re-asks once inside the same window; a
+            # second quiet "yes" drops the question.
+            delta = f"{input_rms - input_median:.1f}" if input_median is not None else "-"
+            print(f"1 CONFIRM_TOO_QUIET rms_dbfs={input_rms:.1f} delta_db={delta}", flush=True)
             if not pending.quiet_reasked:
                 self.pending = replace(pending, quiet_reasked=True)
                 outcome = {"status": "CONFIRMATION_TOO_QUIET", "stop_reason": "CONFIRM_TOO_QUIET"}
@@ -848,8 +863,9 @@ def get_runtime() -> Optional[ComputerControlRuntime]:
     return _RUNTIME
 
 
-def handle(command: str, source: str = "ipc", input_rms: Optional[float] = None) -> Dict[str, Any]:
+def handle(command: str, source: str = "ipc", input_rms: Optional[float] = None,
+           input_median: Optional[float] = None) -> Dict[str, Any]:
     runtime = get_runtime()
     if runtime is None:
         return {"status": "UNAVAILABLE", "reason": "NO_COMPUTER_CONTROL_RUNTIME"}
-    return runtime.run(command, source=source, input_rms=input_rms)
+    return runtime.run(command, source=source, input_rms=input_rms, input_median=input_median)

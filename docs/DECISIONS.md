@@ -1485,7 +1485,7 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   on the previous code; 12 pin strings that already worked and splits that must not change. Suite 2816 passed (was 2802).
 - **Status:** IMPLEMENTED and TESTED; not run live.
 
-### 73. PROPOSED (not implemented; owner to approve): a quiet "yes" judged against the session's own level
+### 73. A quiet "yes" is judged against the session's own level (replaces #70's fixed -40 dBFS)
 
 - **Data (all `STT_LEVEL` lines so far, 7 sessions, 149 spoken utterances):** RMS -45.0 to -25.8 dBFS, median -35.1,
   5th percentile -42.4; the one `STT_NO_SPEECH` was -55.4. Session medians run from -32.6 (run 3) to -38.2 (run 5).
@@ -1503,4 +1503,39 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   `STT_NO_SPEECH`). Caveat: 13 answers, one suspect, and whether that one was genuine is unknown.
 - **Tests to write first:** run 5's three yeses accepted; row 1550's case re-asked; fewer than 3 earlier utterances →
   only the -50 floor applies; the median ignores no-speech presses; a quiet "no" unchanged.
-- **Status:** PROPOSED. No code until the owner approves.
+- **Owner ruling (10 Dec): approved as proposed.** Implemented: `VoiceInput` keeps the levels of the session's
+  spoken utterances (decoded to speech; `STT_NO_SPEECH` excluded) and sends the median of the **earlier** ones
+  (`input_median`, only once there are 3) with the push-to-talk command (`service.run_voice_command` → router). The router
+  re-asks a "yes" quieter than `CONFIRM_FLOOR_DBFS = -50.0`, or more than `CONFIRM_MAX_DROP_DB = 9.0` below that median,
+  and logs `1 CONFIRM_TOO_QUIET rms_dbfs=<x> delta_db=<rms - median, or ->`. #70's re-ask-once / drop-on-second
+  behaviour is unchanged.
+- **Expectation changes (#70's tests in `test_quotes_discard_quiet_yes.py`):** the quiet-yes tests now pass a session
+  median (-45.0 against -33.6 is re-asked, delta -11.4); `test_the_threshold_is_minus_40_dbfs` now expects -40.1 to be
+  **accepted** (was re-asked): with no median only the -50 floor applies.
+- **Tests:** in `tests/test_target_punctuation_and_relative_quiet_yes.py` (with #74): run 5's three yeses accepted, row
+  1550's case re-asked with its delta logged, the -50 floor without a median (-45.0, -49.9 accepted; -50.1 re-asked), the
+  9 dB margin (-42.9 accepted, -43.1 re-asked against -34.0), a quiet "no" unchanged, the median of earlier spoken
+  utterances only (no-speech excluded), and the service passing it on.
+- **Status:** IMPLEMENTED and TESTED; not run live.
+
+### 74. Punctuation between click-target words is dropped; a part with its own click verb still splits
+
+- **Cause:** benchmark run 5 task 4, `CONTROL_NOT_FOUND` 5 times (rows 1610-1614), most likely "Click tab, overview."; the
+  #71 session's "Click, list, view.". Found while implementing: besides the router's splitter, the chooser's
+  `extract_steps` (multi-step sequencing) split every click at a comma ("click tab" + "overview"), and that was what
+  produced `CONTROL_NOT_FOUND`.
+- **Owner ruling, implemented:**
+  - `fast_path.click_label`: commas, periods and hyphens between target words become a space (at least one side a
+    letter, so "1.5x" stays); `_compared` / `_name` ignore hyphens on both sides, so "Wi-Fi", "wi fi" and "Wi-Fi" still
+    match exactly.
+  - `chooser_boundary.extract_steps`: in a click/tap/select/press command a comma is not a step break unless the next
+    part starts with its own click verb; comma lists of digits/operators ("press 7, plus, 2") keep the old split.
+  - `router.split_compound_commands`: a comma before a click verb splits ("Click OK, click Cancel." → two commands); a
+    filler-only piece ("So,") rejoins the next part.
+  - "Copy, paste." unchanged (`["copy paste"]`).
+- **Expectation changes (`test_verb_only_comma_merge.py`, #72's file):** "Click, list, view." was pinned as
+  `CONTROL_NOT_FOUND` ("not covered by #72"); it now clicks "list view". "So click, click OK." was pinned as unchanged;
+  it now splits into `["so click", "click ok"]` (a part with its own click verb splits).
+- **Tests:** `tests/test_target_punctuation_and_relative_quiet_yes.py` (23 with #73; 19 failed on the previous code, 4
+  guards passed: "Copy, paste.", "Wi-Fi", "1.5x", the -50.1 re-ask). Suite 2839 passed (was 2816).
+- **Status:** IMPLEMENTED and TESTED; not run live.
