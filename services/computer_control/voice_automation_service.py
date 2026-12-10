@@ -443,6 +443,7 @@ def _make_voice_input(service: "VoiceAutomationService", settings):
     from services.stt.capture import SessionMic
     from services.stt.engine import WhisperEngine
     from services.stt.feedback import Feedback
+    from services.stt.panel import NativePanel
     from services.stt.ptt import PushToTalk
     from services.stt.voice_input import VoiceInput
     if service.engine is None:                              # DECISIONS.md #35: loaded once, kept across sessions
@@ -451,7 +452,7 @@ def _make_voice_input(service: "VoiceAutomationService", settings):
     return VoiceInput(service.engine, SessionMic(), PushToTalk(settings.ptt_mode),
                       lambda text: service.run_voice_command(text, session_id),
                       is_busy=service._command_lock.locked, feedback=Feedback(voice=settings.tts_voice),
-                      on_question_spoken=service.confirm_question_spoken)
+                      on_question_spoken=service.confirm_question_spoken, panel=NativePanel())   # #56
 
 
 def read_key_events(service: "VoiceAutomationService", stream=None) -> None:

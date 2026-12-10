@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 _OVERLAY_PROCESS: Optional[multiprocessing.Process] = None
 _OVERLAY_QUEUE: Optional[multiprocessing.Queue] = None
+IDLE_TEXT = "Evie Voice Listening..."
 
 
 def _run_cocoa_overlay_process(queue: multiprocessing.Queue):
@@ -101,7 +102,7 @@ def _run_cocoa_overlay_process(queue: multiprocessing.Queue):
     label.setAlignment_(NSTextAlignmentCenter)
     label.setTextColor_(NSColor.whiteColor())
     label.setFont_(NSFont.systemFontOfSize_weight_(15.0, 0.4))
-    label.setStringValue_("Evie Voice Listening...")
+    label.setStringValue_(IDLE_TEXT)
     effect_view.addSubview_(label)
 
     window.orderFrontRegardless()
@@ -110,6 +111,7 @@ def _run_cocoa_overlay_process(queue: multiprocessing.Queue):
         def __init__(self):
             self.visible = True
             self.reset_at = None
+            self.idle = IDLE_TEXT
 
         def timerFired_(self, timer):
             try:
@@ -128,12 +130,18 @@ def _run_cocoa_overlay_process(queue: multiprocessing.Queue):
                         window.orderFrontRegardless()
                         self.visible = True
                         self.reset_at = None
+                    elif action == "IDLE":                     # DECISIONS.md #56: the text a clear returns to
+                        self.idle = str(msg.get("text") or getattr(self, "idle", IDLE_TEXT))
+                        label.setStringValue_(self.idle)
+                        window.orderFrontRegardless()
+                        self.visible = True
+                        self.reset_at = None
                     elif action == "SCHEDULE_AUTO_CLEAR":
                         delay = msg.get("delay", 3.0)
                         self.reset_at = now + delay
 
                 if self.reset_at is not None and now >= self.reset_at:
-                    label.setStringValue_("Evie Voice Listening...")
+                    label.setStringValue_(getattr(self, "idle", IDLE_TEXT))   # alloc().init() skips __init__
                     self.reset_at = None
 
                 if self.visible:
@@ -177,6 +185,16 @@ def update_transcript(text: str):
             _OVERLAY_QUEUE.put({"action": "UPDATE", "text": text})
     except Exception as e:
         logger.warning("Failed to update native overlay transcript: %s", e)
+
+
+def set_idle(text: str):
+    """Shows the overlay with `text` and makes it the text an auto clear returns to (DECISIONS.md #56)."""
+    try:
+        _ensure_process_running()
+        if _OVERLAY_QUEUE:
+            _OVERLAY_QUEUE.put({"action": "IDLE", "text": text})
+    except Exception as e:
+        logger.warning("Failed to set native overlay idle text: %s", type(e).__name__)
 
 
 def schedule_auto_clear(delay_s: float = 3.0):

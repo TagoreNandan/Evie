@@ -59,11 +59,13 @@ rsync -a --exclude '__pycache__' --exclude 'providers' "$REPO/services/computer_
   "$STAGE/Contents/Resources/python/services/"
 rsync -a --exclude '__pycache__' "$REPO/services/cc_live_validation" "$STAGE/Contents/Resources/python/services/"
 # Step 17: the CC-1a Section 18 benchmark runs the real router in-process, so the backend modules it imports are
-# bundled too (still sealed by the signature). No UI, tests, databases or credentials are copied.
+# bundled too (still sealed by the signature). No web UI, tests, databases or credentials are copied.
 rsync -a --exclude '__pycache__' --exclude 'computer_control' --exclude 'cc_live_validation' \
   "$REPO/services/" "$STAGE/Contents/Resources/python/services/"
 rsync -a --exclude '__pycache__' "$REPO/integrations" "$STAGE/Contents/Resources/python/"
-for m in main keyring_utils redaction drs tone memory remediation security_score; do
+# DECISIONS.md #56: native_ui.py is the on-screen transcript panel; without it every overlay call in the service
+# failed silently (ModuleNotFoundError inside try/except) and push-to-talk never showed the words heard.
+for m in main keyring_utils redaction drs tone memory remediation security_score native_ui; do
   cp "$REPO/$m.py" "$STAGE/Contents/Resources/python/"
 done
 

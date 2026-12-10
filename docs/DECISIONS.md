@@ -948,3 +948,44 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
 - **Tests:** `tests/test_settle_and_reask.py` (44; the file does not import on the previous code). Suite 2546
   passed (was 2502).
 - **Status:** IMPLEMENTED and TESTED; not run live.
+
+### 56. The on-screen transcript panel is restored for push-to-talk
+
+- **Cause (git history):** `native_ui.py` (the top-centre "Dynamic Island" overlay) was never copied into
+  Evie.app: `build_evie_app.sh` has bundled only `main keyring_utils redaction drs tone memory remediation
+  security_score` since 74faa74. The panel used to appear because commands came through `main.py`
+  (`/voice/automation` and `/voice/transcript`, which run from the repo, where `native_ui` imports). ab879cd
+  (5 Dec, week 1 task 3) removed the overlay call from `main.py`'s `/voice/automation` forwarding; #29-#33 (62e049c, 6 Dec) moved
+  speech into the signed service and #34 made a whisper session push-to-talk only, so commands now start there, where every
+  `import native_ui` raised `ModuleNotFoundError` inside a `try/except: pass`. Nothing was removed on purpose;
+  it failed silently. fec122c only deleted scratch scripts that exercised the overlay.
+- **Owner request (restore the panel for push-to-talk), implemented:**
+  1. `native_ui.py` is bundled (`build_evie_app.sh`).
+  2. Push-to-talk drives the panel (`services/stt/panel.py`, `VoiceInput(panel=...)`): session open, "Hold
+     Control+Option+E to talk" (or "Press" in toggle mode) as the idle line; key down, "Listening..."; release,
+     "Transcribing..."; then the words whisper heard, before the command runs; nothing heard, "I didn't catch
+     that."; back to the idle line 3 s after each command; hidden when the session closes. Questions and replies
+     keep the service's existing panel calls.
+  3. The panel only displays. What it shows is never logged; a panel that fails prints one code
+     (`PANEL_UNAVAILABLE <exception class>`) and goes quiet, and never blocks a command.
+  4. `native_ui` gains `set_idle`; its reset reads the idle text defensively (PyObjC's `alloc().init()` does not
+     run Python `__init__`).
+- **Not live words while speaking:** whisper transcribes after release, so the words appear after decode (about
+  1-2 s, `decode_ms` in `service.out`). Streaming partial words needs a streaming recognizer; not in scope.
+- **Tests:** `tests/test_transcript_panel.py` (22; it does not import on the previous code). Suite 2568 passed
+  (was 2546).
+- **Status:** IMPLEMENTED and TESTED; not run live.
+- **Live re-run of #55 (10 Dec 11:20-11:21, rows 1376-1378), findings, no code changed:**
+  - The "yes" at about 11:20:57 **was** accepted as the answer. `1 COMMAND_RECEIVED` is printed for every
+    push-to-talk utterance before the router decides (`voice_automation_service.py`), so it does not mean "run as a
+    command". A re-ask observes nothing, and "yes" as a command is `NOT_A_COMMAND` with no observation; the
+    `OBSERVE_TIMING` + `CANDIDATES` that followed come only from the confirmed-click path (`_run_confirmed`, then
+    `_session`). That click's two observations took 8.36 s and 8.34 s, both unsettled; the 8 s cap stopped it:
+    row 1378 `FAILED OBSERVATION_NOT_SETTLED`, "I didn't do that." at 11:21:15.8. Nothing was clicked.
+  - The 150-target observations: every unsettled one has `settle_ms` about 4,010 (the whole 4 s settle budget)
+    with `unable_to_determine` (fewer than 2 differing polls), then about 4.4 s more for the walk (its 4 s time
+    budget). The observer walks **every** Mail window (`discover_windows`: focused, main and all `AXWindows`), not
+    only the compose window in front. Measured afterwards (Mail with one window, the compose window): 37 nodes,
+    26 targets, 0 caps, 762 ms. So the 150 come from another Mail window (most likely the viewer, its message
+    list being downloaded). Why the same command saw 150 then 26 within 1.5 s is unproven (window count is not
+    logged).

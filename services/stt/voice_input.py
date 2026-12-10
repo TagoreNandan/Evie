@@ -15,6 +15,7 @@ from services.computer_control.fast_path import _TEXT
 from services.stt.capture import SessionMic
 from services.stt.engine import WhisperEngine
 from services.stt.feedback import Feedback
+from services.stt.panel import CLEAR_AFTER_S, LISTENING, NOT_HEARD, TRANSCRIBING, NullPanel, idle_text
 from services.stt.ptt import Action, PushToTalk
 
 WORKING_AFTER_S = 2.0          # DECISIONS.md #55: a command still running after this plays the "working" sound
@@ -42,13 +43,15 @@ class VoiceInput:
                  run_command: Callable[[str], Dict[str, Any]], is_busy: Callable[[], bool],
                  feedback: Optional[Feedback] = None, clock: Callable[[], float] = time.monotonic,
                  emit: Callable[[str], None] = lambda line: print(line, flush=True), spawn: Optional[Callable] = None,
-                 on_question_spoken: Callable[[], None] = lambda: None, timer: Callable = _daemon_timer):
+                 on_question_spoken: Callable[[], None] = lambda: None, timer: Callable = _daemon_timer,
+                 panel=None):
         self.engine, self.mic, self.ptt = engine, mic, ptt
         self._run_command, self._external_busy = run_command, is_busy
         self.feedback, self.clock, self._emit = feedback or Feedback(), clock, emit
         self._spawn = spawn or (lambda fn: threading.Thread(target=fn, daemon=True).start())
         self._on_question_spoken = on_question_spoken      # DECISIONS.md #51: the confirm window starts here
         self._timer = timer
+        self.panel = panel or NullPanel()                  # DECISIONS.md #56: the on-screen transcript panel
         self._processing = False
         self._lock = threading.Lock()
         self._ticker: Optional[threading.Thread] = None
@@ -65,6 +68,7 @@ class VoiceInput:
             self.mic.close()
             return code
         self._open = True
+        self.panel.idle(idle_text(self.ptt.mode))
         self._ticker = threading.Thread(target=self._tick_loop, daemon=True)
         self._ticker.start()
         return None
@@ -72,6 +76,7 @@ class VoiceInput:
     def close(self) -> None:
         self._open = False
         self.ptt.cancel()
+        self.panel.hide()
         self.mic.close()
 
     def _tick_loop(self) -> None:
@@ -99,12 +104,14 @@ class VoiceInput:
         if action is Action.START:
             self.mic.begin()
             self.feedback.sound("start")
+            self.panel.show(LISTENING)
         elif action is Action.BUSY:
             self.feedback.sound("busy")
             self._emit("STT_BUSY")
         elif action is Action.END:
             audio = self.mic.end()
             self.feedback.sound("end")
+            self.panel.show(TRANSCRIBING)
             with self._lock:
                 self._processing = True
             self._spawn(lambda: self._process(audio))
@@ -122,8 +129,10 @@ class VoiceInput:
             self._emit(f"STT {result.code or 'OK'} audio_ms={result.audio_ms} decode_ms={result.decode_ms} "
                        f"peak_rss_mb={peak_rss_mb()}")
             if result.code:
+                self.panel.show(NOT_HEARD)
                 self.feedback.sound("refused")
                 return
+            self.panel.show(result.text)                   # #56: shown on screen only, never logged
             debug_transcripts.record("whisper_heard", text=result.text)       # opt-in only (DECISIONS.md #28)
             if is_dictation(result.text):
                 self._emit("STT_REFUSED DICTATION_CONFIRMATION_NOT_BUILT")
@@ -148,6 +157,7 @@ class VoiceInput:
             else:
                 self.feedback.say(str(reply.get("error") or "That did not work."))
         finally:
+            self.panel.clear_after(CLEAR_AFTER_S)
             with self._lock:
                 self._processing = False
         if ran_command and self._open and not self.busy():
