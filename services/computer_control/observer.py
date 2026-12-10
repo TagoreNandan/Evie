@@ -188,6 +188,34 @@ class _Walk:
     excluded: Counter = field(default_factory=Counter)
     menu_pruned: bool = False
     web: bool = False
+    large_collections: int = 0          # DECISIONS.md #63: tables/outlines/lists read through AXVisibleRows
+
+
+# DECISIONS.md #63: a table, outline or list with more than LARGE_COLLECTION_MIN children (Mail's message list: 1,973
+# rows) is read through its visible rows, in both the full read and the settle fingerprint. Off-screen rows are not
+# clickable; reading them all hit the 500-child cap and the 4 s walk budget, so the window never settled and every read
+# was incomplete. An element that does not support AXVisibleRows keeps today's behaviour (the children cap).
+LARGE_COLLECTION_ROLES = frozenset({"AXTable", "AXOutline", "AXList"})
+LARGE_COLLECTION_MIN = 200
+
+
+def collection_children(backend: "AXBackend", element: Any, role: Optional[str],
+                        limit: int) -> Tuple[int, List[Any], int, Optional[int]]:
+    """(err, children, total, visible): `visible` is the visible-row count when a large collection was read through
+    AXVisibleRows (then children are those rows plus the AXHeader, if any, and total == len(children)), else None."""
+    err, kids, total = backend.children(element, limit)
+    if err not in (AX_SUCCESS, AX_NO_VALUE) or role not in LARGE_COLLECTION_ROLES or total <= LARGE_COLLECTION_MIN:
+        return err, kids, total, None
+    err_n, names = backend.attribute_names(element)
+    if err_n != AX_SUCCESS or "AXVisibleRows" not in names:
+        return err, kids, total, None
+    err_v, rows = backend.copy(element, "AXVisibleRows")
+    if err_v != AX_SUCCESS or not isinstance(rows, (list, tuple)):
+        return err, kids, total, None
+    rows = list(rows)[:limit]
+    header = backend.copy(element, "AXHeader")[1] if "AXHeader" in names else None
+    chosen = ([header] if header is not None else []) + rows
+    return err, chosen, len(chosen), len(rows)
 
 
 class _Reader:
@@ -427,10 +455,12 @@ def walk(backend: AXBackend, windows: Sequence[_Window], limits: ObserverLimits,
                 continue                                        # never descend into secure fields
             if "AXChildren" not in supported:
                 continue
-            err_c, kids, total = backend.children(element, limits.max_children)
+            err_c, kids, total, visible = collection_children(backend, element, role, limits.max_children)
             if err_c not in (AX_SUCCESS, AX_NO_VALUE):
                 result.errors[("AXChildren", role, err_c)] += 1
                 continue
+            if visible is not None:
+                result.large_collections += 1
             if total > len(kids):
                 result.caps.add("children")
             if kids and depth + 1 > limits.max_depth:
@@ -546,9 +576,12 @@ def skeleton(backend: AXBackend, windows: Sequence[_Window], limits: ObserverLim
             if role in MENU_ROLES or role in SECURE_ROLES:
                 parts.append(f"{depth}:{role}:-")
                 continue
-            err_c, kids, total = backend.children(element, limits.max_children)
+            err_c, kids, total, visible = collection_children(backend, element, role, limits.max_children)
             kids = kids if err_c == AX_SUCCESS else []
-            parts.append(f"{depth}:{role}:{total if err_c == AX_SUCCESS else 'E'}")
+            if visible is not None:                     # #63: a growing list does not change the fingerprint
+                parts.append(f"{depth}:{role}:visible={visible}")
+            else:
+                parts.append(f"{depth}:{role}:{total if err_c == AX_SUCCESS else 'E'}")
             if depth < limits.max_depth:
                 stack.extend((k, depth + 1) for k in reversed(kids))
     return hashlib.sha256("|".join(parts).encode()).hexdigest()[:32], len(parts)
@@ -707,7 +740,7 @@ def observe_app_with_handles(backend: AXBackend, app_element: Any, app: AppIdent
         total_nodes=result.total, actionable_nodes=result.actionable, on_screen_nodes=result.on_screen,
         excluded_nodes=sum(result.excluded.values()), secure_nodes=result.secure,
         ax_errors=sum(result.errors.values()), windows=len(window_keys), targets=len(targets),
-        targets_truncated=truncated)
+        targets_truncated=truncated, large_collections=result.large_collections)
     observation = Observation(
         obs_id=obs_id, taken_at=now(), app=app, window=primary, windows=window_keys, **front,
         targets=targets, running_apps=running, installed_apps=installed,

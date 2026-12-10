@@ -428,6 +428,7 @@ class ObservationCounts(_Strict):
     windows: int = Field(0, ge=0)
     targets: int = Field(0, ge=0)
     targets_truncated: int = Field(0, ge=0)   # useful targets left out of the bounded target list
+    large_collections: int = Field(0, ge=0)   # DECISIONS.md #63: tables/outlines/lists read by their visible rows
 
 
 class SemanticNode(_Strict):

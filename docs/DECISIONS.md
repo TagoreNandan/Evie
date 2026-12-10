@@ -1145,3 +1145,25 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
 - **Tests:** `tests/test_dictation_block.py` (46; 39 fail on the previous code, including all 17 lead-in forms; 7
   guard unchanged paths). Suite 2689 passed (was 2643).
 - **Status:** IMPLEMENTED and TESTED; not run live.
+
+### 63. Large tables, outlines and lists are read through their visible rows
+
+- **Cause (benchmark run 1 task 16; owner's measurement, Mail Inbox with a message selected):** `AXSplitGroup` 3,601
+  nodes, 8,671 ms, one child-cap hit (an `AXTable` of 1,973 rows); `AXToolbar` 24 nodes, 5 ms. Each settle poll is a
+  full structure read, so one poll used the whole 4 s settle budget (`unable_to_determine`), and the read hit the
+  500-child cap and the 4 s walk budget (`caps=children,time`): every look took 8.3 s, never settled, and would have
+  been refused as incomplete even if it had.
+- **Owner ruling, implemented (`observer.collection_children`):** a table, outline or list (`AXTable`, `AXOutline`,
+  `AXList`) with more than 200 children is read through `AXVisibleRows` (plus its `AXHeader`, so column-sort buttons
+  stay; an addition to the ruling's wording), in both the full read and the settle fingerprint, where it is recorded
+  as `role:visible=<count>` so new rows arriving off-screen do not change it. Each such collection is counted in
+  `ObservationCounts.large_collections`; it is not a cap. An element without `AXVisibleRows` (or whose read fails)
+  keeps today's behaviour, including the children cap. Off-screen rows are not targets.
+- **Tool:** `docs/benchmark/tools/mail_subtrees.py` (moved from the session scratchpad): per top-level subtree, split
+  groups broken into their children, nodes / ms / cap hits for the raw read and for the #63 read, and each large
+  collection's total and visible counts. Read-only; roles and counts only.
+- **Tests:** `tests/test_large_collections.py` (8: the three approved (1,225-row table complete and settled with the
+  toolbar present; a growing list still settles; no `AXVisibleRows` still caps) plus the visible-only walk, the
+  fingerprint, the 200 threshold, the header, and non-collection roles). All 8 fail on the previous code: 5 by
+  behaviour, 3 guards only because `large_collections` is new. Suite 2697 passed (was 2689).
+- **Status:** IMPLEMENTED and TESTED; not run live. Timings are unmeasured until the live check.
