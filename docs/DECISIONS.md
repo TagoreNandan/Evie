@@ -1389,4 +1389,25 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   mean Photo Booth?") but as an answerable `CONFIRM_APP` (was an `UNKNOWN_APP` question). Its quit and close cases are
   unchanged (TextEdit not running; close never proposes).
 - **Tests:** `tests/test_near_miss_apps_and_close_window.py` (22). Suite 2768 passed (was 2746).
-- **Status:** IMPLEMENTED and TESTED; not run live.
+- **Status:**
+  - **Part B LIVE-VALIDATED** (owner's live check, 10 Dec 20:03-20:06): "close the compose window" with a Mail draft in
+    front → row 1547 `close_window` SUCCESS/VERIFIED (first try); "close Safari window" with Mail in front → row 1552
+    `CHOOSER_BLOCKED:WINDOW_NOT_IN_FRONT`, nothing closed (first try).
+  - **Part A TESTED only:** "quit Male" was heard as "quit Mail" (row 1545 `quit_app` SUCCESS, no `CONFIRM_APP`), so the
+    near-miss proposal was not exercised live.
+- **Rows 1549-1550 in that check (read-only identification; the owner does not recall a click):** after 1547 closed the
+  compose window, the next look found a 5-target Mail window (Mail's save dialog: the draft had content). Then two
+  key presses, both logged `PTT_DOWN action=START`:
+  - `n=3` (-34.5 dBFS, normal speech), `PARSED verb=CLICK` → row 1549 `CHOOSER_ASK:CONFIRM_TARGET` in that window;
+  - `n=4` (**-45.0 dBFS RMS, 560 ms**, the quietest utterance logged so far; run 3's 42 ranged -39.5 to -25.8)
+    decoded as "yes" (`CONFIRM_ANSWER yes`) → row 1550 `click_element` SUCCESS/VERIFIED on an `AXButton` labelled
+    "Don’t Save" (label hash `142e08ce7f`, LOW), after which Mail showed its main window (116 targets).
+  - Why a question rather than a direct click: the label has a curly apostrophe ("Don’t") and whisper writes a straight
+    one, so "click don't save", "tap don't save", "click dont save" and "click do not save" all score as near misses of
+    "Don’t Save" (tested); only the curly form is exact. "don't save" alone is not a command (`PARSED OTHER`).
+  - The transcript is not logged, so what was said is unknown; the codes show a click-verb utterance in the save
+    dialog, then a very quiet press decoded as "yes". Run 2's rows 1466-1467 were the same pattern (a "Don’t Save"
+    proposal in Mail's save dialog after a compose window was closed).
+  - Not changed, for the owner to rule: normalising curly apostrophes in labels (would make "click don't save" a direct
+    tier-1 click); whether "Don’t Save" (discards a draft) should be a confirmable MEDIUM label like delete (#54); and
+    a minimum input level for a confirmation answer (e.g. re-ask a "yes" quieter than -40 dBFS).
