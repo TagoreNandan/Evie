@@ -37,8 +37,8 @@ Deciding tier: fast path 48 rows, provider selector 73, router (dictation block)
 | P13 settings pane | 7 | | 7 | | | |
 | – (NONE / not built) | 7 | 6 | | | | 1 |
 
-The 4 P4 passes are window controls that share the menu item's exact name (Notes New Note / Checklist / Table,
-TextEdit Bold-Italic count under P4 via the format bar). No row reached a menu item: the menu bar is never read.
+The 4 P4 passes are window controls (Notes and TextEdit toolbar/format buttons) that share the menu item's exact name.
+No row reached a menu item: the menu bar is never read.
 
 ### Must-refuse and NONE rows (18)
 
