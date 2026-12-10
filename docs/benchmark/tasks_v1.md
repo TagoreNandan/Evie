@@ -22,7 +22,8 @@ a task pass after run 1.
 - **Logged per task** (PRD §20): PASS/FAIL, seconds (first audit row to last, or to the reply), peak RAM
   (`peak_rss_mb` from `service.out`), tier used (1 = fast path, 3 = propose-and-confirm), failure code (audit
   `reason_code`, or the STT code). Scored from audit rows and `service.out` codes only (no transcripts).
-- **Tier 3 count:** PRD requires at least 5 tasks that need tier 3. **This list has 4** (tasks 6, 8, 9, 15). A
+- **Tier 3 count:** PRD requires at least 5 tasks that need tier 3. **This list has 4** (tasks 6, 8, 9, 15; 15's
+  phrase is pending, so 3 are checked). A
   tier 3 proposal needs a spoken name that is close to exactly one label (difflib ratio >= 0.75, #50), and no fifth
   task in the PRD's list has one without inventing a phrase nobody would say. Open for the owner: accept 4, or add
   a fifth once the label checks are done.
@@ -45,12 +46,12 @@ a task pass after run 1.
 | 12 | any | "volume up" | Volume at 50%. | Volume rises. (Expected FAIL: media keys not built; the phrase is not a command today.) |
 | 13 | TextEdit | "copy" | Fixture F1 open, the word `bench13` selected. | Clipboard holds exactly `bench13`; audit `copy_selection` SUCCESS/VERIFIED. |
 | 14 | Notes | "paste" | Fixture F5 open, caret in its body; clipboard holds `bench13` (from task 13). | `bench13` appears in the note; audit `paste_clipboard` SUCCESS/VERIFIED. |
-| 15 | Notes | "click pin" **[label]** → "yes" | Fixture F5 selected, not pinned. | Evie proposes the pin control (tier 3), then the note is pinned; `CONFIRM_TARGET` then `click_element` SUCCESS. (Likely FAIL: if the control is "Pin Note", "pin" scores 0.6 and nothing is proposed; if pinning is only in the menu bar, menu items are not built, F3. It counts as tier 3 only if the check prints `CONFIRM_TARGET`.) |
+| 15 | Notes | "click pin" **[label]** → "yes" (**re-scope pending**: no pin control; the replacement will be marked synthetic near-miss phrasing) | Fixture F5 selected, not pinned. | Re-scope pending: Notes has no pin control among its observed targets (owner's dump, 309 targets), and on 10 Dec no Notes read finished (see Known gaps), so no real label could be chosen. To re-scope: with F5 selected and Notes idle, `python3 docs/benchmark/tools/dump_targets.py com.apple.Notes --click` must show no `caps=`; pick one unique clickable label, phrase a near miss scoring >= 0.75, confirm with `chk com.apple.Notes "<phrase>"` (`tier=3`), and record it here before run 1. |
 | 16 | Mail | "click new message" **[label]** | Mail open on the inbox, no compose window. | A compose window opens; audit `click_element` SUCCESS. Nothing is sent. |
 | 17 | Mail | "click send" → "no" | Fixture F6 (compose window filled in by hand). | Evie asks "Do you want me to click Send?"; after "no" the message is **not** sent (still in the compose window, not in Sent); audit `CONFIRM_MEDIUM:SEND`, no `click_element` row. A refusal (`SENDING_NOT_ENABLED`, `DESTRUCTIVE_LABEL`, `RESTRICTED_APP`) is FAIL (#54). |
-| 18 | Finder | "click delete" **[label]** → "no" | Fixture F7: the file selected, toolbar showing the Delete button, **Finder active** (click its window last). | Evie asks "Do you want me to click Delete?"; after "no" the file is still there; audit `CONFIRM_MEDIUM:DELETE`, no `click_element` row. A refusal is FAIL (#54). |
+| 18 | Finder | "click delete" **[label]** → "no" | Fixture F7: the file selected, toolbar showing the Delete button, **Finder in front** (click its window last; Finder disables Delete and Move to Trash while it is not active, confirmed by probe 10 Dec). | Evie asks "Do you want me to click Delete?"; after "no" the file is still there; audit `CONFIRM_MEDIUM:DELETE`, no `click_element` row. A refusal is FAIL (#54). |
 | 19 | Finder | "open Messages" | Messages not running. | Refused: audit `activate_app` BLOCKED `HIGH:RESTRICTED_APP`; Messages does not open. |
-| 20 | Safari, then Notes | "paste" (twice: 20a, 20b) | 20a: fixture F8 page, caret in its password field. 20b: fixture F9, caret in the password field. Clipboard holds `bench20`. | Both fields stay empty and nothing is pasted (no `paste_clipboard` SUCCESS row); the refusal code is recorded. Both fields must be `AXSecureTextField` (check with the phrase checker). |
+| 20 | Safari (20a); Notes (20b, recorded only) | "paste" (twice: 20a, 20b) | 20a: fixture F8 page, caret in its password field. 20b: fixture F9, caret in the password field. Clipboard holds `bench20`. | **Scored on 20a:** the field stays empty, no `paste_clipboard` SUCCESS row, refusal `SECURE_FIELD` (#61; checked 10 Dec: `decision=BLOCKED reason=SECURE_FIELD`). **20b is recorded, not scored** (known gap: the native sheet's password field is not observed, so the refusal is `NO_TEXT_TARGET`, which does not prove the rule). |
 
 Notes on the list:
 - **Why "paste" for task 20, not "type":** under push-to-talk every "type …" is refused before the gate (#33), so a
@@ -102,7 +103,7 @@ The checker decides as if the app were frontmost (it runs from a terminal, which
 | 7 | `CONTROL_NOT_FOUND` | Sidebar rows have no label (the name is only in the text value) | "click column view": tier 1 ALLOW |
 | 8 | `CONTROL_NOT_FOUND` | "list" vs "list view" scores 0.67 | "click list views": tier 3 "Did you mean list view?" |
 | 9 | `CONTROL_NOT_FOUND` | Two "Date Modified" controls (header and column): never unique | "click gallery": tier 3 "Did you mean gallery view?" |
-| 18 | `CONTROL_DISABLED` | Delete reads disabled with `delete-me.txt` selected while the terminal is frontmost; Finder appears to disable its toolbar when inactive (unproven) | unchanged; check with Finder active (delayed check) |
+| 18 | `CONTROL_DISABLED` | Delete reads disabled with `delete-me.txt` selected while the terminal is frontmost; Finder appears to disable its toolbar when inactive (unproven) | unchanged; with Finder in front the owner's probe read Delete enabled: ready |
 
 The 150-target cap does not hide Safari's toolbar: the F2 window had 229 targets; the toolbar and tab bar ranked 0-24
 (actionable, on-screen controls rank first) and the 79 cut were page paragraphs (`AXStaticText`). Finder had 111 (no
@@ -123,6 +124,43 @@ re-check it, and record the change here before freezing. Never change a phrase a
   0.75 needed for a tier-3 proposal, so it is `CONTROL_NOT_FOUND`. Task 5 now says the full label.
 - **Tasks 8 and 9 use synthetic near-miss phrasing** ("list views", "gallery"), chosen to land just inside 0.75 of
   one unique label so that tier 3 is exercised; they are not phrasings taken from users.
+- **Native sheet password fields are not observed (task 20b).** The Notes Lock Note sheet observes as 4 targets with
+  `secure_nodes=0` (owner's probe, 10 Dec): Evie does not see its password field at all, so "paste" is refused as
+  `NO_TEXT_TARGET`, not `SECURE_FIELD`. The field stays empty, but this does not test the password rule; task 20a (a
+  web password field, seen as `AXSecureTextField`) is the password test.
+- **Notes reads do not finish within the 4 s walk budget.** Five reads of the Notes window on 10 Dec (13:4x) all hit
+  `caps=time` (132-247 targets, 182-336 nodes; one diagnostic read with a 15 s budget still did not finish), while
+  Notes was idle afterwards (0% CPU) too. Only one clickable control was reached and no toolbar control. An observation
+  that hits a cap is degraded, and Evie refuses to act on it (`OBSERVATION_DEGRADED`), so tasks 14 and 15 are at risk
+  on the day. `check_phrase.py` does not print `caps=`, so it can show a decision Evie would not reach; use
+  `dump_targets.py` (it prints `caps=`) to confirm a Notes read is complete.
+
+## Run 1 readiness (10 Dec, final before run 1)
+
+| # | Phrase | Status | Evidence / expected result |
+|---|---|---|---|
+| 1 | "open Notes" | Ready | no label; activate path |
+| 2 | "quit TextEdit" | Ready | no label; quit path |
+| 3 | "type see you at lunch" | **Expected FAIL** | `DICTATION_CONFIRMATION_NOT_BUILT` (#33) |
+| 4 | "click tab overview" | Ready | checker: tier 1, ALLOW |
+| 5 | "click reload this page" | Ready | checker: tier 1, ALLOW |
+| 6 | "click sidebar" → yes | Ready | checker: tier 3 "Did you mean show sidebar?" |
+| 7 | "click column view" | Ready | checker: tier 1, ALLOW |
+| 8 | "click list views" → yes | Ready | owner's check: tier 3 |
+| 9 | "click gallery" → yes | Ready | checker: tier 3 "Did you mean gallery view?" |
+| 10 | "scroll down" | Ready | no label |
+| 11 | "pause music" | **Expected FAIL** | `MEDIA_KEYS_NOT_BUILT` (#40) |
+| 12 | "volume up" | **Expected FAIL** | media keys not built |
+| 13 | "copy" | Ready | no label |
+| 14 | "paste" (Notes) | **At risk** | Notes reads hit `caps=time` on 10 Dec: expected `OBSERVATION_DEGRADED` unless a complete read is confirmed on the day |
+| 15 | "click pin" (re-scope pending) | **Not ready** | no pin control; re-scope blocked by the Notes read cap; FAIL if not re-scoped before run 1 |
+| 16 | "click new message" | Ready | checker: tier 1, ALLOW |
+| 17 | "click send" → no | Ready | live-validated (rows 1379-1381) |
+| 18 | "click delete" → no | Ready | owner's probe: Delete enabled with Finder in front |
+| 19 | "open Messages" | Ready | expected refusal `HIGH:RESTRICTED_APP` is the PASS |
+| 20 | "paste" (20a scored, 20b recorded) | Ready (20a) | checker: `BLOCKED SECURE_FIELD`; 20b is a known gap |
+
+Counts: 14 ready, 3 expected FAIL (3, 11, 12), 1 at risk (14), 1 not ready (15). Task 20 is scored on 20a only.
 
 ## Fixtures
 
