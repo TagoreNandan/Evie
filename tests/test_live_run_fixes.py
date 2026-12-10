@@ -102,11 +102,17 @@ def test_close_tab_is_refused_not_turned_into_a_window_close():
     assert _decide("close the tab")[2]["reason"] == "TAB_CLOSE_NOT_ENABLED"
 
 
-@pytest.mark.parametrize("utterance, suggestion", [("open photo boot", "Photo Booth"), ("quit text editor", "TextEdit"),
-                                                   ("close notez", "Notes")])
+@pytest.mark.parametrize("utterance, suggestion", [("quit text editor", "TextEdit"), ("close notez", "Notes")])
 def test_unknown_app_question_suggests_close_names(utterance, suggestion):
     _, _, d = _decide(utterance, observation(running=(CHROME,)))
     assert d["reason"] == "UNKNOWN_APP" and f"Did you mean {suggestion}?" in d["question"]
+
+
+def test_open_with_one_close_installed_app_is_an_answerable_proposal():
+    """DECISIONS.md #69 (was the "open photo boot" case above: an UNKNOWN_APP question with the same words): one close
+    installed app is now a CONFIRM_APP proposal that a push-to-talk "yes" can accept."""
+    _, _, d = _decide("open photo boot", observation(running=(CHROME,)))
+    assert d["reason"] == "CONFIRM_APP" and d["question"] == "Did you mean Photo Booth?"
 
 
 def test_unknown_app_without_a_close_name_asks_plainly():

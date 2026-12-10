@@ -1333,7 +1333,7 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   refusal with another app in front (part 3) and the audited read failure (part 2) were not exercised live; they
   are TESTED.
 
-### 69. PROPOSED (not implemented; owner to approve): near-miss app names and "close <x> window"
+### 69. Near-miss app names are proposed; "close <x> window" closes only the front window
 
 - **Cause (benchmark run 3 rows 1504-1511, `results_run3.md` diagnosis 2; tasks 19 in runs 2 and 3):** a misheard app
   name gives `UNKNOWN_APP` ("quit Male", "quit Meal", "quit Mails", "quit email", "quit Apple Mail", "open Message"),
@@ -1371,4 +1371,22 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   - B1 "close mail window" with Mail in front → `close_window`; B2 "close the compose window" → `close_window`.
   - B3 "close Safari window" with Mail in front → `BLOCKED WINDOW_NOT_IN_FRONT`, nothing closed.
   - B4 "close window", "close this window" and "close mail" (quit) unchanged.
-- **Status:** PROPOSED. No code until the owner approves.
+- **Owner ruling (10 Dec): approved as written, with one change:** for quit, near-miss candidates are **running apps
+  only**; open/switch/activate use running and installed apps. Tests were written first (14 of the 22 failed on the
+  previous code; the other 8 assert behaviour that must not change: A3, A4, A5 ×3, B4 ×3).
+- **Implemented:**
+  - `fast_path.app_near_miss` / `app_proposal_for`: one close app (>= 0.75, strictly ahead of the runner-up), from
+    running apps for quit and running + installed for open/switch/activate; never for close or "go to". The ask is
+    `CONFIRM_APP` "Did you mean <App>?"; the router keeps it pending (`PendingClick` with the app op, #50/#51 window),
+    and a push-to-talk "yes" re-runs "quit <App>" / "open <App>" through the normal path, so the gate still decides.
+  - `resolve_app`: a leading vendor word (`models.VENDOR_WORDS`: apple, microsoft, google, adobe) is dropped when the
+    full name does not resolve.
+  - `_CLOSE_NAMED_WINDOW`: "close [the|this|that|current] <1-3 words> window" → `close_window` when the words are in
+    `models.WINDOW_NOUNS` (compose, message, new message, draft, email, document, doc) or name the front app; a
+    different running app → `BLOCKED WINDOW_NOT_IN_FRONT`; other words fall through to the existing close grammar.
+- **Expectation change:** `test_live_run_fixes.py::test_unknown_app_question_suggests_close_names` loses its "open
+  photo boot" case, now `test_open_with_one_close_installed_app_is_an_answerable_proposal`: the same words ("Did you
+  mean Photo Booth?") but as an answerable `CONFIRM_APP` (was an `UNKNOWN_APP` question). Its quit and close cases are
+  unchanged (TextEdit not running; close never proposes).
+- **Tests:** `tests/test_near_miss_apps_and_close_window.py` (22). Suite 2768 passed (was 2746).
+- **Status:** IMPLEMENTED and TESTED; not run live.

@@ -25,8 +25,8 @@ from dataclasses import dataclass, replace
 
 from services.computer_control.chooser import AppRef, ChooserInput, build_input
 from services.computer_control.chooser_boundary import ChooserOutcome, FastPathChooser, _checked, validate_output
-from services.computer_control.fast_path import (_TEXT, FastPathResult, _name, _targets_for, control_name, fast_path,
-                                                 proposal_for)
+from services.computer_control.fast_path import (_TEXT, FastPathResult, _name, _targets_for, app_proposal_for,
+                                                 control_name, fast_path, proposal_for)
 from services.computer_control.gate import CONFIRM_PREFIX, derive_allowed_apps
 from services.computer_control.models import ActionStatus, Op, normalize_voice_transcript
 from services.computer_control.orchestrator import POST_ACTION_READ_S, Orchestrator
@@ -589,6 +589,9 @@ class ComputerControlRuntime:
         ok, reasons = self.identity()
         if not ok:
             return {"status": "IDENTITY_NOT_VERIFIED", "reasons": reasons}
+        if pending.op in (Op.ACTIVATE_APP, Op.QUIT_APP):       # DECISIONS.md #69: the original verb, the real name
+            verb = "quit" if pending.op is Op.QUIT_APP else "open"
+            return self._run_single_command(f"{verb} {pending.display}", started=time.monotonic())
         pre = self._observe(bundle_id=pending.app)
         if pre.status != "OK" or pre.observation is None:
             return self._observe_failed(pre, pending.app)
@@ -669,6 +672,13 @@ class ComputerControlRuntime:
                                             display=proposal.display, reason=proposal.reason,
                                             expires_at=self.clock.now() + CONFIRM_TTL_S)
                 summary["confirm_question"] = f"Did you mean {proposal.display}?"
+        if summary.get("ask_reason") == "CONFIRM_APP":          # DECISIONS.md #69: remember the app proposed
+            app_proposal = app_proposal_for(cmd_text, build_input(cmd_text, obs0).running_apps, installed)
+            if app_proposal is not None:
+                op, app = app_proposal
+                self.pending = PendingClick(app=app.bundle_id, name=app.bundle_id, role="app", display=app.name,
+                                            reason="CONFIRM_APP", expires_at=self.clock.now() + CONFIRM_TTL_S, op=op)
+                summary["confirm_question"] = f"Did you mean {app.name}?"
         return summary
 
     def _session(self, cmd_text: str, obs0, observe_bundle: str, installed, session_chooser,

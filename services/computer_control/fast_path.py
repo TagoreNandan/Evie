@@ -41,6 +41,8 @@ from services.computer_control.actions import target_class_validated
 from services.computer_control.chooser import AppRef, ChooserInput
 from services.computer_control.models import (
     APP_ALIASES,
+    VENDOR_WORDS,
+    WINDOW_NOUNS,
     AppIdentity,
     Observation,
     ObservedTarget,
@@ -246,6 +248,9 @@ _CLOSE_TAB_PATTERN = re.compile(r"^\s*close\s+(?:(?:this|that|the|current)\s+)?t
 _QUIT_THIS_APP = re.compile(r"^\s*(?:quit|close)\s+(?:this\s+app|current\s+app|the\s+current\s+application|current\s+application|this\s+application)" + _END, re.I)
 _QUIT_APP_PATTERN = re.compile(r"^\s*(?:quit|exit|terminate)\s+(?P<name>.*?)" + _END, re.I)
 _CLOSE_APP_PATTERN = re.compile(r"^\s*close\s+(?P<name>.*?)" + _END, re.I)
+# DECISIONS.md #69: "close [the|this|that|current] <1-3 words> window"
+_CLOSE_NAMED_WINDOW = re.compile(r"^\s*close\s+(?:(?:this|that|the|current)\s+)?(?P<words>\S+(?:\s+\S+){0,2}?)\s+window"
+                                 + _END, re.I)
 _OPEN_BARE = re.compile(r"^\s*(?:open|switch\s+to|go\s+to|activate)" + _END, re.I)
 _GO_NAV = re.compile(r"^\s*go\s+(?:back|forward)\b", re.I)
 
@@ -480,7 +485,56 @@ def resolve_app(name: str, running: Sequence[AppRef], installed: Sequence[AppRef
     if len(installed_matches) > 1:
         return "ASK", "AMBIGUOUS_APP"
 
+    words = req_name.split()                     # DECISIONS.md #69: "Apple Mail" -> "Mail" (vendor word is data)
+    if len(words) > 1 and words[0] in VENDOR_WORDS:
+        return resolve_app(" ".join(words[1:]), running, installed)
     return "ASK", "UNKNOWN_APP"
+
+
+# --- DECISIONS.md #69: near-miss app names ("quit Male" -> "Did you mean Mail?") ---
+APP_NEAR_MISS_CUTOFF = 0.75                      # the #50 cut-off
+
+
+def app_near_miss(name: str, candidates: Sequence[AppRef]) -> Optional[AppRef]:
+    """The one app whose name is close to `name` (>= 0.75, strictly ahead of the runner-up), else None. Generic: names
+    are compared spacing-free and lower-case; no per-app entries."""
+    wanted = _clean_slug(_app_name(name) or name)
+    if not wanted:
+        return None
+    by_slug: Dict[str, AppRef] = {}
+    for app in candidates:
+        slug = _clean_slug(app.name)
+        if slug:
+            by_slug.setdefault(slug, app)
+    scored = sorted(((difflib.SequenceMatcher(None, wanted, slug).ratio(), slug) for slug in by_slug), reverse=True)
+    if not scored or scored[0][0] < APP_NEAR_MISS_CUTOFF:
+        return None
+    if len(scored) > 1 and scored[1][0] >= scored[0][0]:
+        return None
+    return by_slug[scored[0][1]]
+
+
+def app_proposal_for(utterance: str, running: Sequence[AppRef],
+                     installed: Sequence[AppRef] = ()) -> Optional[Tuple[Op, AppRef]]:
+    """(op, app) Evie would propose for an open/switch/activate/quit utterance whose app name does not resolve.
+    Quit considers running apps only (owner, #69); open/switch/activate running and installed. Never "close"."""
+    said = normalize(utterance) or ""
+    m = _QUIT_APP_PATTERN.match(said)
+    if m:
+        name, op, pool = m.group("name"), Op.QUIT_APP, list(running)
+    else:
+        name, op, pool = None, Op.ACTIVATE_APP, list(running) + list(installed)
+        for pattern in _ACTIVATE:
+            ma = pattern.match(said)
+            if ma:
+                name = ma.group("name")
+                break
+    if not name or said.lower().startswith("go to"):
+        return None
+    if resolve_app(_app_name(name), running, installed if op is Op.ACTIVATE_APP else ())[1] != "UNKNOWN_APP":
+        return None
+    app = app_near_miss(name, pool)
+    return (op, app) if app is not None else None
 
 
 def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = (),
@@ -607,6 +661,9 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = (),
             if value == "UNKNOWN_APP":
                 if utterance.lower().startswith("go to"):
                     return FastPathResult(kind="NO_MATCH")
+                proposal = app_proposal_for(utterance, ci.running_apps, installed_apps)       # #69
+                if proposal is not None:
+                    return _ask("activate", "CONFIRM_APP", f"Did you mean {proposal[1].name}?")
                 return _ask("activate", "UNKNOWN_APP", unknown_app_question(m.group("name"), ci.running_apps, installed_apps))
             return FastPathResult(kind="NO_MATCH")
 
@@ -625,6 +682,16 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = (),
         return _action("close_window", ci, Op.CLOSE_WINDOW)
     if _CLOSE_TAB_PATTERN.match(utterance):                # closing a tab is not a validated mechanism (DECISIONS #11)
         return _blocked("close_tab", "TAB_CLOSE_NOT_ENABLED")
+    m = _CLOSE_NAMED_WINDOW.match(utterance)
+    if m:                                                   # DECISIONS.md #69: only ever the front window
+        words = (normalize(m.group("words")) or "").strip()
+        if words in WINDOW_NOUNS:
+            return _action("close_window", ci, Op.CLOSE_WINDOW)
+        status, value = resolve_app(words, ci.running_apps, ())
+        if status == "OK":
+            if value == ci.app.bundle_id:
+                return _action("close_window", ci, Op.CLOSE_WINDOW)
+            return _blocked("close_window", "WINDOW_NOT_IN_FRONT")
 
     m = _QUIT_APP_PATTERN.match(utterance)
     if m:
@@ -638,6 +705,9 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = (),
         if status == "BLOCKED":
             return _blocked("quit", value)
         if value == "UNKNOWN_APP":
+            proposal = app_proposal_for(utterance, ci.running_apps, installed_apps)           # #69
+            if proposal is not None:
+                return _ask("quit", "CONFIRM_APP", f"Did you mean {proposal[1].name}?")
             return _ask("quit", value, unknown_app_question(raw_name, ci.running_apps, installed_apps))
         return _ask("quit", value, f"Which app do you mean by '{raw_name}'?")
 

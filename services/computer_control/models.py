@@ -578,6 +578,10 @@ class ResolvedTarget(_Strict):
 # The ONE closed, code-owned app-alias table (CC-1b.1). Used by the fast-path app resolver AND the allowed-app
 # scope, so a name the user said resolves identically in both. Only apps already running are ever matched.
 APP_ALIASES = {"chrome": "com.google.Chrome"}
+# DECISIONS.md #69: config data, not per-app code. A leading vendor word is dropped when the full name does not resolve
+# ("Apple Mail" -> "Mail"); generic nouns a user may put before "window" ("close the compose window").
+VENDOR_WORDS = frozenset({"apple", "microsoft", "google", "adobe"})
+WINDOW_NOUNS = frozenset({"compose", "message", "new message", "draft", "email", "document", "doc"})
 
 
 class NoArgs(_Strict):
