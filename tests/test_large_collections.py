@@ -12,7 +12,7 @@ from test_computer_control_observer import BUTTON, TEXTEDIT, Clock, FakeBackend,
 
 def message_list(rows=1225, visible=20, with_visible_rows=True, header=None):
     all_rows = [Node("AXRow", children=[Node("AXCell", children=[Node("AXStaticText")])]) for _ in range(rows)]
-    attrs = {"AXVisibleRows": all_rows[:visible]} if with_visible_rows else {}
+    attrs = {"AXVisibleRows": all_rows[:visible], "AXRows": all_rows} if with_visible_rows else {}
     if header is not None:
         attrs["AXHeader"] = header
     table = Node("AXTable", children=all_rows + ([header] if header is not None else []), **attrs)
@@ -88,12 +88,14 @@ def test_a_huge_list_without_visible_rows_still_hits_the_children_cap():
 
 # --- guards: the threshold and the header ---
 
-def test_a_list_of_200_or_fewer_children_is_read_in_full():
+def test_a_list_of_200_children_with_10_visible_reads_the_visible_rows():
+    """#66 (was test_a_list_of_200_or_fewer_children_is_read_in_full under #63's >200 threshold): any collection with
+    off-screen rows is read through its visible rows."""
     table, rows = message_list(rows=200, visible=10)
     w = mail_window(table)
     obs, backend = _observe(_app(focused=w, main=w, windows=[w]))
-    assert obs.counts.large_collections == 0
-    assert sum(1 for role, attr in backend.reads if role == "AXRow" and attr == "AXRole") == 200
+    assert obs.counts.large_collections == 1
+    assert sum(1 for role, attr in backend.reads if role == "AXRow" and attr == "AXRole") == 10
 
 
 def test_the_header_of_a_huge_table_is_kept():

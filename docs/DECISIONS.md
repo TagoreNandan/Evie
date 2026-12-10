@@ -1241,3 +1241,30 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   (was 2714).
 - **Status:** **LIVE-VALIDATED** (benchmark run 2, 10 Dec 18:00-18:17, `~/evie_bench_run2.txt`): rows 1479, 1480, 1481, 1484 are `BLOCKED OBSERVATION_DEGRADED`
   audit rows for Notes reads that hit `caps=time` (run 1 wrote none).
+
+### 66. Any table, outline or list with off-screen rows is read through its visible rows; audited targets carry a label hash
+
+- **Cause (benchmark run 2 tasks 14 and 15; read-only measurement, 10 Dec):** every Notes read hit the 4 s walk budget
+  (`caps=time`) and was refused. Evie's full read of the Notes window: 426 nodes in 5,160 ms (~12 ms per node; Safari
+  ~2.6). The notes list is an `AXTable` of 45 children (44 rows and a column) with 12 visible rows and 344 of the 426
+  nodes. #63 did not apply because it needed more than 200 children.
+- **Owner ruling, implemented:**
+  1. **Visible rows whenever some rows are off screen** (`observer.collection_children`, replaces #63's >200
+     threshold): a table, outline or list that has `AXVisibleRows` with fewer visible rows than rows is read through
+     its visible rows plus its `AXHeader`, in the full read and the settle fingerprint (`role:visible=N`). "Rows" is
+     the `AXRows` count (read as a count, `attribute_count`, not the rows); without `AXRows`, the `AXRow` children
+     when every child was read (a column is not a row), else the children count. Every row visible, or no
+     `AXVisibleRows`: today's read. `LARGE_COLLECTION_MIN` is removed.
+  2. **Label hash on audited targets:** `target_summary` adds `label_hash` (10 hex characters of the normalised label's
+     SHA-256) for every target with a label, including text fields and secure fields, whose label text stays withheld.
+     Role and risk class were already recorded (`target_summary.role`, `risk_tier`), and so was the safe label: run 2's
+     rows 1466-1467 are identifiable as a "Don't Save" button in Mail (`results_run2.md` corrected).
+- **Expectation change:** `test_large_collections.py::test_a_list_of_200_or_fewer_children_is_read_in_full` becomes
+  `test_a_list_of_200_children_with_10_visible_reads_the_visible_rows` (was a full read under the 200 threshold). The
+  test fakes' tables now expose `AXRows`, as real tables do.
+- **Tool:** `mail_subtrees.py` lists every table/outline/list in its raw read (no threshold).
+- **Tests:** `tests/test_visible_rows_and_label_hash.py` (10: the three approved (44 rows / 12 visible reads only those;
+  a fully visible table reads everything; no `AXVisibleRows` is unchanged), the `AXRows` count, columns not mistaken
+  for rows (with and without `AXRows`), and four label-hash tests including a real click row). 6 fail on the previous
+  code; 4 guard unchanged paths. Suite 2730 passed (was 2720).
+- **Status:** IMPLEMENTED and TESTED; not run live. Notes timings are estimates until the live check.

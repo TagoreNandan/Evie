@@ -89,6 +89,11 @@ class PyObjCAXBackend:
             return int(err), [], int(total)
         return 0, [self._prepare(v) for v in (values or [])], int(total)
 
+    def attribute_count(self, element: Any, attribute: str) -> Tuple[int, int]:
+        """DECISIONS.md #66: the number of values of an array attribute (e.g. AXRows) without copying them."""
+        err, n = self.ax.AXUIElementGetAttributeValueCount(element, attribute, None)
+        return int(err), int(n or 0)
+
     def attribute_names(self, element: Any) -> Tuple[int, List[str]]:
         err, names = self.ax.AXUIElementCopyAttributeNames(element, None)
         return int(err), [str(n) for n in (names or [])]

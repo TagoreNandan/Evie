@@ -3,7 +3,8 @@ Read-only: where the nodes and the time go in an app's focused window (default M
 counts and milliseconds only; never labels or values. Each top-level subtree is walked twice:
 
   raw  - every child up to the 500-child slice (what Evie read before DECISIONS.md #63);
-  evie - large tables/outlines/lists read through AXVisibleRows (observer.collection_children, #63).
+  evie - tables/outlines/lists with off-screen rows read through AXVisibleRows (observer.collection_children,
+         #63, #66).
 
 AXSplitGroup subtrees are also broken into their children. Large collections are listed with their total and
 visible row counts.
@@ -16,8 +17,7 @@ import time
 
 sys.path.insert(0, os.getcwd())
 from services.computer_control.macos_ax import PyObjCAXBackend
-from services.computer_control.observer import (DEFAULT_LIMITS, LARGE_COLLECTION_MIN, LARGE_COLLECTION_ROLES,
-                                                collection_children)
+from services.computer_control.observer import DEFAULT_LIMITS, LARGE_COLLECTION_ROLES, collection_children
 
 BUDGET_S = 20.0
 b = PyObjCAXBackend(DEFAULT_LIMITS)
@@ -41,7 +41,7 @@ def walk(node, evie: bool):
                 collections.append((role, b.children(x, 1)[2], visible))
         else:
             err, kids, total = b.children(x, DEFAULT_LIMITS.max_children)
-            if role in LARGE_COLLECTION_ROLES and total > LARGE_COLLECTION_MIN:
+            if role in LARGE_COLLECTION_ROLES:
                 collections.append((role, total, None))
         if err != 0:
             continue

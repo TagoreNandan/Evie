@@ -191,26 +191,46 @@ class _Walk:
     large_collections: int = 0          # DECISIONS.md #63: tables/outlines/lists read through AXVisibleRows
 
 
-# DECISIONS.md #63: a table, outline or list with more than LARGE_COLLECTION_MIN children (Mail's message list: 1,973
-# rows) is read through its visible rows, in both the full read and the settle fingerprint. Off-screen rows are not
-# clickable; reading them all hit the 500-child cap and the 4 s walk budget, so the window never settled and every read
-# was incomplete. An element that does not support AXVisibleRows keeps today's behaviour (the children cap).
+# DECISIONS.md #63, #66: a table, outline or list with fewer visible rows than rows (Mail's message list: 1,973 rows;
+# Notes' list: 12 of 44) is read through its visible rows (plus its header), in both the full read and the settle
+# fingerprint. Off-screen rows are not clickable; reading them all hit the 500-child cap or the 4 s walk budget. An
+# element without AXVisibleRows, or with every row visible, keeps today's read.
 LARGE_COLLECTION_ROLES = frozenset({"AXTable", "AXOutline", "AXList"})
-LARGE_COLLECTION_MIN = 200
+
+
+def _row_count(backend: "AXBackend", element: Any, names: Sequence[str], kids: Sequence[Any],
+               children_total: int) -> int:
+    """All rows of a collection: the AXRows count when the element has it (a count read, not the rows); else the
+    AXRow children when every child was read (columns are not rows); else the children count."""
+    if "AXRows" in names:
+        count = getattr(backend, "attribute_count", None)
+        if count is not None:
+            err, n = count(element, "AXRows")
+            if err == AX_SUCCESS:
+                return n
+        err, rows = backend.copy(element, "AXRows")
+        if err == AX_SUCCESS and isinstance(rows, (list, tuple)):
+            return len(rows)
+    if len(kids) >= children_total:
+        return sum(1 for k in kids if backend.copy(k, "AXRole")[1] == "AXRow")
+    return children_total
 
 
 def collection_children(backend: "AXBackend", element: Any, role: Optional[str],
                         limit: int) -> Tuple[int, List[Any], int, Optional[int]]:
-    """(err, children, total, visible): `visible` is the visible-row count when a large collection was read through
-    AXVisibleRows (then children are those rows plus the AXHeader, if any, and total == len(children)), else None."""
+    """(err, children, total, visible): `visible` is the visible-row count when a collection with off-screen rows was
+    read through AXVisibleRows (then children are those rows plus the AXHeader, if any, and total == len(children)),
+    else None."""
     err, kids, total = backend.children(element, limit)
-    if err not in (AX_SUCCESS, AX_NO_VALUE) or role not in LARGE_COLLECTION_ROLES or total <= LARGE_COLLECTION_MIN:
+    if err not in (AX_SUCCESS, AX_NO_VALUE) or role not in LARGE_COLLECTION_ROLES:
         return err, kids, total, None
     err_n, names = backend.attribute_names(element)
     if err_n != AX_SUCCESS or "AXVisibleRows" not in names:
         return err, kids, total, None
     err_v, rows = backend.copy(element, "AXVisibleRows")
     if err_v != AX_SUCCESS or not isinstance(rows, (list, tuple)):
+        return err, kids, total, None
+    if len(rows) >= _row_count(backend, element, names, kids, total):   # #66: every row on screen - read it all
         return err, kids, total, None
     rows = list(rows)[:limit]
     header = backend.copy(element, "AXHeader")[1] if "AXHeader" in names else None

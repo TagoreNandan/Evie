@@ -56,8 +56,10 @@ command → question + answer → done.
 
 **Not mapped to a task:** rows 1466-1468 (18:10:43-54, between tasks 8 and 7): in a **5-target Mail window**, Evie
 proposed a near-miss control ("Did you mean ...?", `CONFIRM_TARGET`, `PARSED CLICK`), the answer was yes, and it
-clicked a button (1467 SUCCESS); the window then closed (0 windows). Most likely a Finder phrase said while a Mail
-dialog was in front. The label is not logged. Also: between 18:04:48 and 18:09:16, five push-to-talk dictation
+clicked a button (1467 SUCCESS); the window then closed (0 windows). **Correction:** the audit row does record it:
+1467 is an `AXButton` labelled "Don't Save", risk LOW, in a 5-target Mail window, so this was Evie proposing "Don't
+Save" in Mail's save dialog and clicking it on yes (most likely while closing the compose window). An earlier draft
+of this file said the label was not logged; that was wrong. Also: between 18:04:48 and 18:09:16, five push-to-talk dictation
 refusals (`STT_REFUSED`), one router refusal (#62), three `PARSED OTHER` and one `STT_NO_SPEECH`, none of which read the
 screen.
 
@@ -84,8 +86,8 @@ regressed on the first attempt (1: the Claude desktop app took the front; 19: mi
    (or anything that raises windows) for run 3; no code change.
 2. **Notes reads exceed the 4 s walk budget** (tasks 14, 15): measured below, fix proposed.
 3. **Misheard first words** (4, 5, 13, 19): `PARSED` shows the verb class only. Task 5 is `RELOAD` in both runs.
-4. **Two "yes" answers in the wrong place:** 17 and 18 (protocol answers are "no"), and rows 1466-1467 (a proposal in
-   an unexpected Mail window).
+4. **"yes" where the protocol says "no":** 17 and 18. (Rows 1466-1467 were a "Don't Save" proposal in Mail's save
+   dialog, identifiable from the audit row.)
 
 ## Notes read: where the time goes (read-only, 10 Dec ~18:3x, Notes idle at 0% CPU)
 

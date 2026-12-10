@@ -11,7 +11,8 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import Field, model_validator
 
-from services.computer_control.models import ActionRequest, ActionResult, AppIdentity, ObservedTarget, _Strict
+from services.computer_control.models import (ActionRequest, ActionResult, AppIdentity, ObservedTarget, _Strict,
+                                              title_hash)
 from services.event_log import reason_code as _code
 
 DecisionSource = Literal["fast_path", "chooser", "plan"]
@@ -75,6 +76,17 @@ def safe_label(target: Optional[ObservedTarget]) -> Optional[str]:
     return label
 
 
+LABEL_HASH_CHARS = 10
+
+
+def label_hash(target: Optional[ObservedTarget]) -> Optional[str]:
+    """DECISIONS.md #66: a short, non-reversible key of the control's label (normalised), so every audited target is
+    identifiable across rows even when the label itself is withheld (text fields, secure fields, [REDACTED])."""
+    if target is None or not target.label:
+        return None
+    return title_hash(target.label)[:LABEL_HASH_CHARS]
+
+
 def target_summary(target: Optional[ObservedTarget], app: Optional[AppIdentity],
                    key: Optional[str] = None) -> Optional[Dict[str, Any]]:
     if target is None and app is None and key is None:
@@ -82,7 +94,7 @@ def target_summary(target: Optional[ObservedTarget], app: Optional[AppIdentity],
     summary: Dict[str, Any] = {"app_bundle_id": app.bundle_id if app else None}
     if target is not None:
         summary.update(role=target.role, subrole=target.subrole, label=safe_label(target),
-                       secure=target.is_secure or None)
+                       label_hash=label_hash(target), secure=target.is_secure or None)
     if key is not None:
         summary["key"] = key                                    # closed enum (PressKeyName) only
     return {k: v for k, v in summary.items() if v is not None}
