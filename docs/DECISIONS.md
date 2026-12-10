@@ -1324,4 +1324,51 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   falls back; no remembered app writes a row; a quit remembered app writes one row and the next command reads the
   front; another front-read failure does not fall back; a click refused with another app in front; a click runs with
   its app in front). 6 fail on the previous code, the last guards the unchanged path. Suite 2746 passed (was 2739).
-- **Status:** IMPLEMENTED and TESTED; not run live.
+- **Status:** **LIVE-VALIDATED** (owner's live check, 10 Dec 19:50-19:53): after "open Notes" (row 1539),
+  "click delete" read **Finder**, the app in front, not Notes: row 1541 `CONFIRM_MEDIUM:DELETE` on Finder's Delete. That
+  first attempt was answered **yes** (`service.out` line 3114, `CONFIRM_ANSWER yes`): row 1542 `click_element`
+  SUCCESS/VERIFIED, risk MEDIUM, `delete-me.txt` moved to the Trash. The fixtures were recreated at 19:52:27
+  (`make_fixtures.sh`; both files' creation time), then the pasted check: row 1544 `CONFIRM_MEDIUM:DELETE`,
+  `CONFIRM_ANSWER no`, no `click_element` row, the file still there. The click
+  refusal with another app in front (part 3) and the audited read failure (part 2) were not exercised live; they
+  are TESTED.
+
+### 69. PROPOSED (not implemented; owner to approve): near-miss app names and "close <x> window"
+
+- **Cause (benchmark run 3 rows 1504-1511, `results_run3.md` diagnosis 2; tasks 19 in runs 2 and 3):** a misheard app
+  name gives `UNKNOWN_APP` ("quit Male", "quit Meal", "quit Mails", "quit email", "quit Apple Mail", "open Message"),
+  and "close <x> window" is read by the close grammar as "quit the app named <x> window" (`UNKNOWN_APP`).
+- **Hard rule 1 applies:** no app-specific code and no per-app homophone entries ("male" → Mail would be one). Both
+  parts below are generic, and the only data is the existing `APP_ALIASES` table and a small vendor-word list.
+- **Proposal A, near-miss app names (the #50 rule, for apps):** when open / switch to / activate / quit names an app
+  that does not resolve, and exactly one running or installed app name scores >= 0.75 (difflib on the normalised
+  name, the same cut-off as #50) and beats the runner-up, Evie asks "Did you mean <App>?" and keeps it pending for the
+  #50/#51 window. Only a push-to-talk "yes" runs the original verb for that app, and the gate still decides (so "open
+  Message" → yes → Messages is still refused `HIGH:RESTRICTED_APP`). "no", anything else or the window ending runs
+  nothing. Audit: `CHOOSER_ASK:CONFIRM_APP`, then the action's own row.
+  Measured scores: male/meal → mail 0.75; mails/email → mail 0.889; message → messages 0.933; note → notes 0.889;
+  find → finder 0.80; mel → mail 0.571 (stays `UNKNOWN_APP`).
+  - **Not for "close":** "close the email" must never become "quit Mail?" (email → mail scores 0.889), because the
+    user means a window. The close verb keeps today's question.
+  - **Vendor word:** if a name does not resolve and starts with a vendor word from a short data list (apple,
+    microsoft, google, adobe), retry without it ("Apple Mail" → Mail, which then resolves directly). "Google Chrome",
+    the installed name, still resolves first.
+- **Proposal B, "close <x> window":** extend the close-window grammar to "close [the|this|that|current] <1-3 words>
+  window". It closes the **front** window (the only window `close_window` acts on) when <words> is empty, a
+  determiner, a generic noun (compose, message, draft, email, document: data), or names the front app. If <words>
+  names a different running app, it is `BLOCKED WINDOW_NOT_IN_FRONT` (Evie does not switch apps to close something).
+  "close <app>" alone keeps today's meaning (quit the app). Closing a compose window with content still shows the
+  app's own save dialog, so nothing is lost without a further click.
+- **Tests to write first (each should fail on the current code):**
+  - A1 "quit Male" with Mail running → `CHOOSER_ASK:CONFIRM_APP` "Did you mean Mail?"; push-to-talk "yes" → `quit_app`
+    Mail; "no" → nothing; another command drops it; a browser "yes" is refused.
+  - A2 "open Message" → "Did you mean Messages?"; "yes" → `activate_app` BLOCKED `HIGH:RESTRICTED_APP`.
+  - A3 "quit Mel" (0.571) → `UNKNOWN_APP`, unchanged.
+  - A4 two equally close apps → no proposal (`UNKNOWN_APP` question), unchanged.
+  - A5 "close the email" with Mail running → never a quit proposal.
+  - A6 "quit Apple Mail" → `quit_app` Mail directly; "open Google Chrome" unchanged.
+  - A7 the rule is generic: a synthetic app list ("Calculater" → Calculator) proposes the same way.
+  - B1 "close mail window" with Mail in front → `close_window`; B2 "close the compose window" → `close_window`.
+  - B3 "close Safari window" with Mail in front → `BLOCKED WINDOW_NOT_IN_FRONT`, nothing closed.
+  - B4 "close window", "close this window" and "close mail" (quit) unchanged.
+- **Status:** PROPOSED. No code until the owner approves.
