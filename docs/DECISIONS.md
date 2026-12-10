@@ -1120,3 +1120,28 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   passed (was 2623).
 - **Status:** IMPLEMENTED and TESTED; not run live (re-run `chk com.apple.Safari "paste"` on F8: expect
   `decision=BLOCKED reason=SECURE_FIELD`).
+
+### 62. The push-to-talk dictation block also runs on the normalised command (closes the #33 bypass)
+
+- **Cause (benchmark run 1, rows 1406 and 1408):** `set_text` SUCCESS/VERIFIED in TextEdit under push-to-talk.
+  `VoiceInput` refuses a transcript that *starts* with type/write/enter (#33), but the router then runs
+  `normalize_conversational_intent`, which strips lead-ins: "please type ...", "can you type ...", "Evie, type ...",
+  "I want to type ..." all became "type ..." and ran as `set_text`. (Transcripts are not logged, so which lead-in was
+  said is unknown; these are the only paths to a `set_text` there.)
+- **Owner ruling, implemented:**
+  1. `ComputerControlRuntime.run` normalises the utterance exactly as the command path does
+     (`normalize_conversational_intent`, then `normalize_voice_transcript`, per sub-command), skips leading filler
+     words for classification only (okay, ok, now, so, and, then, just, hey, um, uh, alright, right, well, also,
+     please, evie), and for `source="ptt"` refuses the **whole** utterance if any sub-command is dictation (the same
+     `_TEXT` rule as #33: type/write/enter plus text). Nothing is observed, run or audited; `service.out` gets
+     `1 REFUSED DICTATION_CONFIRMATION_NOT_BUILT` and Evie says the #33 sentence. A pending yes/no question is
+     handled first, so a non-answer still re-asks (#55) and types nothing.
+  2. Every utterance logs `1 PARSED verb=<code>` per sub-command after normalisation: a closed verb class (CLICK,
+     SELECT, PRESS, TYPE, COPY, PASTE, SCROLL, OPEN, QUIT, RELOAD, STOP, YES, NO, SEARCH, UNDO, OTHER, NONE), never
+     the words. It shows what whisper's text was parsed as, e.g. run 1's "copy" attempts (#13) that reached a click
+     or open rule.
+  3. Unchanged: the browser path (`source="ipc"`), and what is run for non-dictation (fillers are skipped only to
+     classify; "okay copy" is still not a command).
+- **Tests:** `tests/test_dictation_block.py` (46; 39 fail on the previous code, including all 17 lead-in forms; 7
+  guard unchanged paths). Suite 2689 passed (was 2643).
+- **Status:** IMPLEMENTED and TESTED; not run live.

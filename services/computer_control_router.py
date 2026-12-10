@@ -25,7 +25,8 @@ from dataclasses import dataclass, replace
 
 from services.computer_control.chooser import AppRef, ChooserInput, build_input
 from services.computer_control.chooser_boundary import ChooserOutcome, FastPathChooser, _checked, validate_output
-from services.computer_control.fast_path import FastPathResult, _name, _targets_for, control_name, fast_path, proposal_for
+from services.computer_control.fast_path import (_TEXT, FastPathResult, _name, _targets_for, control_name, fast_path,
+                                                 proposal_for)
 from services.computer_control.gate import CONFIRM_PREFIX, derive_allowed_apps
 from services.computer_control.models import ActionStatus, Op, normalize_voice_transcript
 from services.computer_control.orchestrator import POST_ACTION_READ_S, Orchestrator
@@ -100,6 +101,48 @@ def normalize_transcript(text: str) -> str:
     # Collapse multiple spaces
     t = re.sub(r"\s+", " ", t)
     return t
+
+
+# --- DECISIONS.md #62: the push-to-talk dictation block runs on what the router will actually run ---
+DICTATION_REFUSED_REPLY = "Typing by voice needs a read-back confirmation, which is not built yet."
+# Lead-in words the conversational normaliser leaves in place ("okay type ...", "now type ..."); skipped only to
+# classify an utterance, never to change what is run.
+_LEAD_FILLERS = frozenset({"okay", "ok", "now", "so", "and", "then", "just", "hey", "um", "uh", "alright", "right",
+                           "well", "also", "please", "evie"})
+_VERB_CLASSES = {
+    "click": "CLICK", "tap": "CLICK", "double": "CLICK", "double-click": "CLICK", "select": "SELECT", "press": "PRESS",
+    "type": "TYPE", "write": "TYPE", "enter": "TYPE", "copy": "COPY", "paste": "PASTE", "scroll": "SCROLL",
+    "open": "OPEN", "switch": "OPEN", "go": "OPEN", "activate": "OPEN", "bring": "OPEN", "change": "OPEN",
+    "launch": "OPEN", "quit": "QUIT", "close": "QUIT", "exit": "QUIT", "kill": "QUIT", "quick": "QUIT",
+    "reload": "RELOAD", "refresh": "RELOAD", "stop": "STOP", "cancel": "STOP", "yes": "YES", "yeah": "YES",
+    "yep": "YES", "no": "NO", "nope": "NO", "search": "SEARCH", "undo": "UNDO", "redo": "UNDO",
+}
+
+
+def _skip_fillers(text: str) -> str:
+    words = text.split()
+    i = 0
+    while i < len(words) and re.sub(r"[^a-z]", "", words[i].lower()) in _LEAD_FILLERS:
+        i += 1
+    return " ".join(words[i:])
+
+
+def parsed_commands(utterance: str) -> List[str]:
+    """Each sub-command as the command path normalises it (conversational intent, then voice transcript), with
+    leading filler words skipped. For classification only."""
+    subs = normalize_conversational_intent(utterance) or [utterance]
+    return [_skip_fillers(normalize_voice_transcript(s)[1] or s) for s in subs]
+
+
+def is_dictation_command(command: str) -> bool:
+    m = _TEXT.match(command)
+    return bool(m and m.group("text"))
+
+
+def verb_class(command: str) -> str:
+    """A closed verb-class code for `1 PARSED` (never the words)."""
+    first = re.sub(r"[^a-z-]", "", (command.split() or [""])[0].lower())
+    return _VERB_CLASSES.get(first, "OTHER") if first else "NONE"
 
 
 def normalize_conversational_intent(utterance: str) -> List[str]:
@@ -225,6 +268,7 @@ def reply_for(summary: Dict[str, Any]) -> str:
                 "CONFIRMATION_REFUSED": "Say yes with push-to-talk to confirm. I did nothing.",
                 "CONFIRMATION_EXPIRED": "That question expired, so I did nothing.",
                 "CONFIRMATION_REPEAT": "Please say yes or no.",                        # DECISIONS.md #55
+                "DICTATION_REFUSED": DICTATION_REFUSED_REPLY,                          # DECISIONS.md #62
                 "IDENTITY_NOT_VERIFIED": "Computer control isn't available in this runtime.",
                 "UNAVAILABLE": "Computer control isn't available here.",
                 "OBSERVE_FAILED": "I couldn't read the screen, so I did nothing."}.get(status, "I did nothing.")
@@ -422,9 +466,18 @@ class ComputerControlRuntime:
     def run(self, utterance: str, source: str = "ipc") -> Dict[str, Any]:
         """source: "ptt" for push-to-talk (the signed service's own microphone), anything else for IPC clients."""
         started = time.monotonic()
+        parsed = parsed_commands(utterance)
+        for command in parsed:                          # DECISIONS.md #62: verb class only, never the words
+            print(f"1 PARSED verb={verb_class(command)}", flush=True)
         confirmation = self._confirmation(utterance, source)
         if confirmation is not None:
             return self._done(confirmation, started)
+        # DECISIONS.md #62 (#33): push-to-talk never types. VoiceInput checks the raw transcript; this checks what the
+        # router would run ("please type ...", "Evie, type ...", "okay type ..."), before any part of it runs.
+        if source == "ptt" and any(is_dictation_command(c) for c in parsed):
+            print("1 REFUSED DICTATION_CONFIRMATION_NOT_BUILT", flush=True)
+            return self._done({"status": "DICTATION_REFUSED", "stop_reason": "DICTATION_CONFIRMATION_NOT_BUILT"},
+                              started)
         try:
             from native_ui import update_transcript
             update_transcript(utterance)
