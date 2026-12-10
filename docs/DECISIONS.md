@@ -1684,3 +1684,54 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   33, 34, 85; Notes Edit › Delete with nothing selected, row 64). Finder's window read hit its time cap in this run
   (menus off too: a fixture state, not #75a).
 - **Status:** IMPLEMENTED and TESTED; the read is opt-in and unused by the runtime, so no live behaviour changed.
+
+### 75b. PROPOSED (not implemented; owner to approve): natural phrasing → verb family + live vocabulary
+
+- **Target:** the v3 rows the router calls `NOT_A_COMMAND` (73 in the #75a run, the 65 seen earlier plus Finder rows
+  whose window read degraded; 66 should act, 7 must be refused or match nothing). By expected action type: 57 menu
+  commands (P4, P4/P3), 3 open/switch app, 1 quit, 2 window, 1 scroll, 4 System Settings, 1 URL (stays refused).
+- **Evidence (read-only simulation, live menus of the 9 apps, scratch script; not the final code):** on the 57 menu
+  rows, "every content word of a menu title is in the phrase" gave a unique correct hit on **24**, a unique wrong hit on
+  **4**, an ambiguous 2-3 hits on **12** (the right item among them in 11), and no hit on 17; among those, the best
+  word-overlap item was right on **7**. The wrong hits: a submenu container (Format › Text), a one-word title (Lists),
+  Safari › Show All for "show all my tabs", and View › Make Text Bigger for "make the text bigger" (a real Safari
+  command; v3 row 43 expects Zoom In and should accept both). 4 misses are toggles in their other state.
+- **Proposal (all code and data; no model; no app names; rule 1):**
+  1. **Front door.** A phrase `classify()` does not know is no longer `NOT_A_COMMAND` at once: the router reads the
+     front app with `include_menus=True` (#75a; front read median 141 ms for menus) and runs the vocabulary step below.
+     The dictation block (#62), compound pre-check (#77), confirmation handling and the gate are unchanged and come
+     first/after as today.
+  2. **Verb families (data, generic):** fillers dropped ("could you", "please", "I need", "show me", "take me to" → "go
+     to"); app verbs extended ("bring up", "switch over to", "I need <App>" → open; "shut down <App>" → quit); window
+     ("hide this window" → minimize); scroll ("go down/up a bit") → the existing fast-path ops. These reuse today's ops
+     and app matching (#69 near-miss included).
+  3. **Menu vocabulary (tier 2):** candidates are menu items that are **commands** (no submenu), enabled in the front
+     read, outside menus that list the user's own items (data list of generic menu titles, as `menu_dump.py`).
+     - **Exact title** (phrase after fillers equals the title, "…" ignored, e.g. "zoom out", "wrap to page", "export as
+       PDF") → `menu_item_select` at tier 1, like an exact click label; the gate decides risk (#75a).
+     - **Containment** (every content word of a title of ≥ 2 content words in the phrase; most specific title wins) →
+       **propose**: "Did you mean View › Show Path Bar?"; a push-to-talk "yes" runs it (`PendingClick` replay by
+       `menu_path`, moved here from #75a).
+     - **Overlap** (no containment; best item shares ≥ 1 non-verb content word and ≥ half the words) → propose, same.
+     - **Ambiguous** (2-3 equally specific) → ask, naming them ("I found View › Zoom In and Window › Zoom. Say the one
+       you want."); no action. More than 3 → no proposal.
+     - **Toggles:** "show/turn on X" when the menu has "Hide X" (and the reverse) → no action, reply "That's already
+       showing." (show/hide, turn on/turn off: data).
+  4. **Window controls keep priority:** an exact window label still wins (today's click rules); a click whose label
+     is not in the window (`CONTROL_NOT_FOUND`) tries exact menu titles before giving up.
+  5. **Decision shape:** `ValidatedAction` gains `menu_index` (exclusive with `target_index`) for `menu_item_select`;
+     the session resolves it against `Observation.menu_targets`; models still output only an index (rule 2; #75c).
+  6. **Safety:** must-refuse rows stay refused — the gate judges menu titles (#75a: Empty Trash → HIGH); NONE rows must
+     propose nothing (the overlap floor; "make me a sandwich", "do what the page says" tested); screen text is data
+     (rule 5): a menu title is never read as an instruction; nothing is logged but codes (`1 MENU_MATCH kind=
+     exact|contain|overlap|ambiguous|toggle|none`).
+- **Not in #75b:** System Settings pane names (their AX labels are extension ids: needs its own read, P13), dark mode
+  (P9), URL open (P12), tier 3 model (#75c), multi-step.
+- **Expected v3 effect (an estimate from the simulation, to be measured):** up to ~31 of the 57 menu rows reach the
+  right item (as an act or a "Did you mean …?"), 11 more as an ambiguity question; the 5 non-menu verb-family rows by
+  rule; must-refuse and NONE rows unchanged.
+- **Tests to write first:** each matching kind on fake menus (exact act; containment proposal; overlap proposal and its
+  floor; ambiguity question; toggle reply; submenu containers and one-word titles never matched by containment;
+  personal menus never matched); front-door ordering (dictation, compound, confirmation unchanged); `menu_index`
+  validation; replay after "yes" by path, refused if the item changed; NONE phrases propose nothing; v3 re-score.
+- **Status:** PROPOSED. No code until the owner approves.
