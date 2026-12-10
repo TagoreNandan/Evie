@@ -28,7 +28,11 @@ def check(bundle: str, phrase: str, observe: Callable) -> List[str]:
     obs = result.observation
     if obs is None:
         return [f"status={result.status} reason={result.reason}"]
-    lines = [f"app={obs.app.bundle_id} targets={len(obs.targets)}"]
+    # The check runs from a terminal, so the terminal is frontmost; during the task the checked app is. Decide as if
+    # it were (otherwise every gate answer is OUTSIDE_ALLOWED_APPS). Evie's own window is still excluded (#57).
+    obs = obs.model_copy(update={"frontmost": obs.app})
+    lines = [f"app={obs.app.bundle_id} targets={len(obs.targets)} windows={len(obs.windows)} "
+             f"evie_window_excluded={obs.excluded.get('evie_self_window', 0)}"]
     d = choose(phrase, obs).decision
     if isinstance(d, ValidatedAction):
         t = obs.targets[d.target_index] if d.target_index is not None else None

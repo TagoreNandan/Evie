@@ -75,3 +75,12 @@ def test_the_checker_never_prints_a_text_field_label():
 def test_the_checker_reports_an_observation_failure():
     assert check_phrase.check("x", "click OK", lambda **kw: Result(None, "ERROR", "APP_NOT_RUNNING")) == \
         ["status=ERROR reason=APP_NOT_RUNNING"]
+
+
+def test_the_checker_decides_as_if_the_checked_app_were_in_front():
+    """Run from a terminal, the terminal is frontmost; the task has the checked app in front (#57 session)."""
+    from cc_fixtures import SAFARI
+    obs = observation((TEXT_AREA, PLAIN_BUTTON), frontmost=SAFARI)
+    out = check_phrase.check("com.apple.TextEdit", "click OK", lambda **kw: Result(obs))
+    assert out[2] == "gate=ALLOW:LOW:LOW_ALLOWED"
+    assert out[0].startswith("app=com.apple.TextEdit targets=2 windows=") and "evie_window_excluded=0" in out[0]

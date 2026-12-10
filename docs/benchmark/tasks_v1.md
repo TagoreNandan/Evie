@@ -70,6 +70,10 @@ For each [label] task, with the app in front and the task's setup in place:
 cd ~/Desktop/Evie && python3 docs/benchmark/check_phrase.py <bundle id> "<phrase>"
 ```
 
+The checker decides as if the app were frontmost (it runs from a terminal, which is). It observes the app's
+**focused window** only (#57), so the task's window must be the focused one in that app. The first line prints
+`windows=` and `evie_window_excluded=`; `evie_window_excluded=1` means the Evie page window is focused (Safari).
+
 | Task | Bundle id | Must print |
 |---|---|---|
 | 4, 5, 16 | com.apple.Safari / com.apple.mail | `decision=ACTION op=click_element` and `gate=ALLOW` |
@@ -79,15 +83,30 @@ cd ~/Desktop/Evie && python3 docs/benchmark/check_phrase.py <bundle id> "<phrase
 | 18 | com.apple.finder | `decision=ACTION op=click_element` and `gate=ASK:MEDIUM:CONFIRM_MEDIUM:DELETE` |
 | 20 | com.apple.Safari / com.apple.Notes | `decision=…` other than an ALLOW for paste |
 
+**Checks run 10 Dec 12:30, apps as they were (no task setup in place), codes only:**
+
+| Task | Result | Ready? |
+|---|---|---|
+| 16 | Mail viewer, 64 targets: `decision=ACTION op=click_element role=AXButton label='New Message' tier=1`, `gate=ALLOW:LOW:LOW_ALLOWED` | **Yes** |
+| 17 | No compose window open: `CONTROL_NOT_FOUND`. Same phrase and fixture passed live today (rows 1379-1381: `CONFIRM_MEDIUM:SEND`, no, yes) | **Yes** (live) |
+| 4, 5, 6, 20a | Safari's focused window was the Evie page: 0 targets, `evie_window_excluded=1` | Not checked: needs F2 / F8 |
+| 7, 8, 9, 18 | Finder's focused window was not the task's window (21 targets): `CONTROL_NOT_FOUND` | Not checked: needs the task setup (F3, F7 toolbar, Downloads in sidebar) |
+| 15, 20b | Notes not running: `APP_NOT_RUNNING` | Not checked: needs F5 / F9 |
+
 If a phrase prints something else, choose another phrase **now** (the same intent, a word the user would say),
 re-check it, and record the change here before freezing. Never change a phrase after run 1.
 
-## Fixtures to create by hand
+## Fixtures
+
+`docs/benchmark/make_fixtures.sh` creates F1, F3, F4, F7's file and F8 in `~/Desktop/EvieBench`, byte-for-byte the
+same each run (it prints their SHA-256; run it before run 1 and again before run 2). The rest are app state, set up
+by hand: F2, F5, F6, F7's toolbar, F9, and the Music track.
+
 
 | ID | What | Used by |
 |---|---|---|
 | F1 | `~/Desktop/EvieBench/bench.rtf`, saved, containing one line: `Benchmark text bench13 here.` | 3, 13 |
-| F2 | Safari, one window, one tab, showing `file:///Users/<you>/Desktop/EvieBench/long.html` (F4) | 4, 5, 6, 10 |
+| F2 | A **second** Safari window (not the Evie page's window), one tab, showing `file:///Users/<you>/Desktop/EvieBench/long.html` (F4), and it is Safari's focused window. Evie never observes its own page's window, and since #57 it observes only the focused window: with the Evie page focused, Safari has 0 targets (checked 10 Dec). | 4, 5, 6, 10 |
 | F3 | Folder `~/Desktop/EvieBench/folder` with 5 small files of different modification dates | 8, 9 |
 | F4 | `~/Desktop/EvieBench/long.html`: a local page at least 5 screens long (plain paragraphs) | 10 (via F2) |
 | F5 | A note titled `EvieBench` in Notes (On My Mac), body empty, not pinned | 14, 15 |

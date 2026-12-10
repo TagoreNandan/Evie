@@ -919,7 +919,7 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   `DESTRUCTIVE_LABEL`.
 - **Tests:** `tests/test_risk_confirmation.py` (42; 39 fail on the previous code) and
   `tests/test_benchmark_tasks_v1.py` (8). Suite 2502 passed (was 2451).
-- **Status:** IMPLEMENTED and TESTED; not run live. Expected benchmark FAILs today: 3 (dictation refused), 11 and 12
+- **Status:** **LIVE-VALIDATED** for a MEDIUM Send click, both answers (owner's live run 10 Dec 12:20-12:21, signed Evie.app, push-to-talk, `~/evie_live5.txt`): row 1379 `CONFIRM_MEDIUM:SEND`, `CONFIRM_ANSWER no`, nothing sent; row 1380 asked again, `CONFIRM_ANSWER yes`, row 1381 `click_element` SUCCESS/VERIFIED. Delete and settings confirmation and the HIGH refusals are TESTED only (not run live). Expected benchmark FAILs today: 3 (dictation refused), 11 and 12
   (media keys not built), probably 15.
 
 ### 55. Risk questions re-ask on a non-answer; observations are timed; a working sound; an 8 s settle cap; an audit row for an unsettled UI
@@ -947,7 +947,7 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   5. **Audit row:** a session that never sees a settled UI writes one row (`FAILED`, `OBSERVATION_NOT_SETTLED`).
 - **Tests:** `tests/test_settle_and_reask.py` (44; the file does not import on the previous code). Suite 2546
   passed (was 2502).
-- **Status:** IMPLEMENTED and TESTED; not run live.
+- **Status:** items 2-5 **LIVE-VALIDATED** (owner's live run 10 Dec 12:20-12:21, signed Evie.app, push-to-talk, `~/evie_live5.txt`; and rows 1376-1378): `OBSERVE_TIMING` on every observation, `WORKING` + Morse, a session stopped after one 8.3 s unsettled observation (cap), FAILED `OBSERVATION_NOT_SETTLED` rows 1376, 1378, 1382. Item 1 (re-ask; answers starting with yes/no) is TESTED only: no live run has produced `CONFIRMATION_REPEAT` / `CONFIRM_ANSWER repeat`.
 
 ### 56. The on-screen transcript panel is restored for push-to-talk
 
@@ -974,7 +974,7 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   1-2 s, `decode_ms` in `service.out`). Streaming partial words needs a streaming recognizer; not in scope.
 - **Tests:** `tests/test_transcript_panel.py` (22; it does not import on the previous code). Suite 2568 passed
   (was 2546).
-- **Status:** IMPLEMENTED and TESTED; not run live.
+- **Status:** **LIVE-VALIDATED** on the owner's report of the panel in the live run 10 Dec 12:20-12:21, signed Evie.app, push-to-talk, `~/evie_live5.txt` run (the panel itself writes nothing to the log by design); `service.out` has no `PANEL_UNAVAILABLE`.
 - **Live re-run of #55 (10 Dec 11:20-11:21, rows 1376-1378), findings, no code changed:**
   - The "yes" at about 11:20:57 **was** accepted as the answer. `1 COMMAND_RECEIVED` is printed for every
     push-to-talk utterance before the router decides (`voice_automation_service.py`), so it does not mean "run as a
@@ -1021,4 +1021,4 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
     focused text area ambiguous; the key goes to the focused window (was BLOCKED).
   - `test_settle_and_reask.py`: the `OBSERVE_TIMING` pattern includes `windows=` and `caps=`.
 - **Tests:** `tests/test_focused_window_only.py` (21; 19 fail on the previous code). Suite 2589 passed (was 2568).
-- **Status:** IMPLEMENTED and TESTED; not run live.
+- **Status:** **LIVE-VALIDATED** (owner's live run 10 Dec 12:20-12:21, signed Evie.app, push-to-talk, `~/evie_live5.txt`): every Mail observation with the compose window in front logged `windows=1 caps=-`, 26 targets, settled in 1.05-1.11 s (was 150 targets, unsettled, 8.3-8.6 s); `CONFIRM_ANSWER no` and `yes` logged. The `repeat`, `expired`, `dropped` and `refused` codes are TESTED only.
