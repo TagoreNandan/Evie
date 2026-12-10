@@ -1064,3 +1064,27 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   `say="Done."`; an ordinary success gives no `say`; push-to-talk speaks it, then ready). 2 fail on the previous code;
   the third guards the unchanged path. Suite 2610 passed (was 2607).
 - **Status:** IMPLEMENTED and TESTED; not run live.
+
+### 60. The look right after a verified action skips the settle wait and reads for at most 1 s
+
+- **Cause:** #58 live (row 1386): after the verified Send, the look at Mail's viewer took 8,344 ms (settle 4,008 ms,
+  then a walk stopped by its 4 s time budget, `caps=children,time`), all of it silent before "Done.".
+- **Owner ruling, implemented:**
+  1. After an executor-VERIFIED action with **no goal check**, the next look (`Orchestrator._post_action_look`)
+     skips the settle wait and uses a 1 s walk budget (`POST_ACTION_READ_S`; `ObserveCommand.read_budget_s`, bounded
+     0-4 s, passed to `observe_request(limits=...)`; only `time_budget_s` changes). It logs
+     `3 POST_ACTION_LOOK settle_ms=N caps=<codes> targets=N` (plus the usual `OBSERVE_TIMING`).
+  2. The session accepts that look without requiring a settled UI (`observe(require_settled=False)`; every other
+     check still applies, e.g. user takeover, and a look that hit a cap ends `DONE_VERIFIED_POST_ACTION_DEGRADED`).
+     **Only DONE is taken from it.** Any other choice (a next action, a question, a block) is discarded and the
+     normal settled look is taken instead, so nothing is ever acted on an unsettled look and multi-step sequencing
+     is unchanged. If the quick look fails, the normal look is taken too; if that never settles, #58 applies.
+  3. Unchanged: opening and quitting apps (goal checks), the first look of every command, and actions that were not
+     VERIFIED.
+- **Consequence for #59:** a verified click now normally ends on the quick look (the usual DONE, the done sound), so
+  the spoken "Done." of #59 is heard only when the #58 fallback happens.
+- **Expectation changes:** `test_computer_control_worker.py::test_observe_through_a_ready_worker`: the observe
+  message gains `"read_budget_s": None`. The #58 tests in `test_post_action_and_ready.py` make the quick look fail
+  (`no_quick_look`), so they still exercise the #58 fallback.
+- **Tests:** `tests/test_post_action_quick_look.py` (13; 8 fail on the previous code). Suite 2623 passed (was 2610).
+- **Status:** IMPLEMENTED and TESTED; not run live. The saving is unmeasured until the live check.

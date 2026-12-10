@@ -19,7 +19,20 @@ from test_stt import Clock, FakeEngine, FakeFeedback, FakeMic
 SEND_PAD = PAD + (button("Send"),)
 
 
-def unsettled_after_an_action(monkeypatch, run):
+def no_quick_look(run):
+    """#60 first takes one quick look (no settle wait); make it fail so the #58 fallback (a settled look that never
+    settles) is what these tests exercise."""
+    from services.computer_control.observer import ObserveResult
+    observe = run.worker.observe
+
+    def wrapped(**kw):
+        if kw.get("settle") is False:
+            return ObserveResult(status="ERROR", reason="TEST_NO_QUICK_LOOK")
+        return observe(**kw)
+    run.worker.observe = wrapped
+
+
+def unsettled_after_an_action(monkeypatch, run, quick_look=False):
     """Every look after the first action is unsettled (Mail's viewer after Send closed the compose window)."""
     original = integ.World.observe
 
@@ -31,6 +44,8 @@ def unsettled_after_an_action(monkeypatch, run):
                 update={"settle": o.settle.model_copy(update={"status": SettleStatus.UNABLE_TO_DETERMINE})})})
         return result
     monkeypatch.setattr(integ.World, "observe", observe)
+    if not quick_look:
+        no_quick_look(run)
 
 
 # --- 1. a verified action is not undone by an unsettled look after it ---

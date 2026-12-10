@@ -61,6 +61,7 @@ ORCHESTRATABLE = frozenset({
 })
 QUIT_GOAL_OBSERVE_BUNDLE = "com.apple.finder"   # always running; never the app that was just quit
 MAX_OBSERVE_ATTEMPTS = 3            # re-observation while the UI settles is not an action
+POST_ACTION_READ_S = 1.0            # DECISIONS.md #60: walk budget of the look right after a verified action
 SETTLE_CAP_S = 8.0                  # DECISIONS.md #55: no re-observation starts once 8 s have gone on settling
 
 
@@ -154,8 +155,11 @@ Act = Callable[[ActionRequest, str, FrozenSet[str]], ActionResult]
 
 class Orchestrator:
     def __init__(self, session: ComputerControlSession, observe: Observe, act: Act, *,
-                 checkpoint: Callable[[str], None] = lambda name: None, step_log: Any = None):
+                 checkpoint: Callable[[str], None] = lambda name: None, step_log: Any = None,
+                 post_action_observe: Optional[Observe] = None):
         self.session, self._observe, self._act, self._checkpoint_hook = session, observe, act, checkpoint
+        # DECISIONS.md #60: no settle wait, POST_ACTION_READ_S walk; used only right after a VERIFIED action
+        self._post_action_observe = post_action_observe
         # Audit (computer_control_steps): ONE redacted record per attempted decision. Observational only; if the
         # log is unavailable nothing is dispatched, and a failed write halts the session (fail-safe).
         self._step_log, self._log_step, self._source, self.audit_failures = step_log, 0, "plan", 0
@@ -441,6 +445,25 @@ class Orchestrator:
 
     # --- CC-1a Step 11: chooser-driven session ---
 
+    def _post_action_look(self, bundle_id: str) -> Tuple[Optional[Observation], bool]:
+        """DECISIONS.md #60: one look right after an executor-VERIFIED action with no goal check, without waiting for
+        the UI to settle. Returns (observation, True) when the session accepted it for a DONE decision only, or
+        (None, False) to fall back to the normal settled look. A terminal session returns (None, True)."""
+        if self._stopped("before_observe"):
+            return None, True
+        result = self._post_action_observe(bundle_id)
+        obs = result.observation
+        if result.status != "OK" or obs is None or obs.obs_id in self.observations:
+            return None, False
+        self.observations.append(obs.obs_id)
+        print(f"3 POST_ACTION_LOOK settle_ms={obs.settle.elapsed_ms} "
+              f"caps={','.join(obs.caps_hit) if obs.caps_hit else '-'} targets={len(obs.targets)}", flush=True)
+        self._event("OBSERVE", f"{obs.obs_id} POST_ACTION_LOOK app={obs.app.bundle_id}")
+        state = self.session.observe(obs, require_settled=False)
+        if self._stopped("after_observe"):
+            return None, True
+        return (obs, True) if state is SessionState.CHOOSING else (None, False)
+
     def run_command(self, chooser: "CommandChooser", observe_bundle: str) -> OrchestrationResult:
         """
         Carry out the session's utterance with a chooser (CC-1a: FastPathChooser only), one action per
@@ -452,10 +475,18 @@ class Orchestrator:
             raise ValueError(f"session must be started and observing, not {s.state.value}")
         expected_front: Optional[str] = None
         iteration = 0
+        settled_only = False                            # #60: the quick look's choice was not DONE
         while True:
             if self._stopped("before_next_iteration"):
                 return self._result()
-            obs = self._fresh_observation(observe_bundle)
+            quick = False
+            if self._after_verified_action and self._post_action_observe is not None and not settled_only:
+                obs, quick = self._post_action_look(observe_bundle)
+                if obs is None and quick:
+                    return self._result()
+            settled_only = False
+            if not quick:
+                obs = self._fresh_observation(observe_bundle)
             if obs is None:
                 return self._result()
             if expected_front is not None and (obs.frontmost.bundle_id if obs.frontmost else None) != expected_front:
@@ -480,6 +511,11 @@ class Orchestrator:
                 return self._result()
 
             raw = outcome.as_decision()
+            if quick and raw["status"] != "DONE":       # #60: only DONE is taken from an unsettled look
+                self._event("OBSERVE", f"POST_ACTION_LOOK_NOT_DONE {raw['status']}", iteration)
+                iteration -= 1
+                settled_only = True
+                continue
             if raw["status"] != "ACTION":                       # ASK / BLOCKED / DONE: never resolved, gated or run
                 self._propose(raw, obs)
                 if raw["status"] == "DONE":

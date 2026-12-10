@@ -263,7 +263,9 @@ class ComputerControlSession:
 
     # --- loop ---
 
-    def observe(self, observation: Observation) -> SessionState:
+    def observe(self, observation: Observation, require_settled: bool = True) -> SessionState:
+        """`require_settled=False` only for the look right after an executor-VERIFIED action (DECISIONS.md #60):
+        the orchestrator then accepts nothing but DONE from it; every other check still applies."""
         if self.is_terminal:
             return self.state
         self._require(SessionState.OBSERVING, SessionState.CHOOSING)
@@ -286,7 +288,7 @@ class ComputerControlSession:
                 != (prev.window.identity() if prev.window else None)):
             self.observation = observation
             return self._to(SessionState.ASKING, "observe", "USER_TAKEOVER")
-        if observation.settle.status is not SettleStatus.SETTLED:
+        if require_settled and observation.settle.status is not SettleStatus.SETTLED:
             self._record("observe", f"NOT_SETTLED:{observation.settle.status.value}")
             return self._to(SessionState.OBSERVING, "observe", "AWAIT_SETTLED_OBSERVATION")
         if observation.degraded:

@@ -193,7 +193,7 @@ def test_observe_through_a_ready_worker():
     r = w.observe(bundle_id="com.apple.TextEdit")
     assert r.status == "OK" and r.observation.obs_id == "obs-1"
     assert h.sent == [{"type": "observe", "bundle_id": "com.apple.TextEdit", "pid": None, "frontmost": False,
-                       "settle": True}]
+                       "settle": True, "read_budget_s": None}]       # #60: read_budget_s added to the protocol
 
 
 def test_observe_is_refused_unless_ready():

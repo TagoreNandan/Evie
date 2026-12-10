@@ -28,7 +28,7 @@ from services.computer_control.chooser_boundary import ChooserOutcome, FastPathC
 from services.computer_control.fast_path import FastPathResult, _name, _targets_for, control_name, fast_path, proposal_for
 from services.computer_control.gate import CONFIRM_PREFIX, derive_allowed_apps
 from services.computer_control.models import ActionStatus, Op, normalize_voice_transcript
-from services.computer_control.orchestrator import Orchestrator
+from services.computer_control.orchestrator import POST_ACTION_READ_S, Orchestrator
 from services.computer_control.session import ActiveSessionSlot, ComputerControlSession, SessionConflict
 from services import debug_transcripts
 from services.event_log import reason_code
@@ -621,7 +621,9 @@ class ComputerControlRuntime:
                     self.extra_checkpoint(where, session)
 
             orchestrator = Orchestrator(session, lambda bundle: self._observe(bundle_id=bundle), self._act,
-                                        checkpoint=checkpoint, step_log=self.step_log)
+                                        checkpoint=checkpoint, step_log=self.step_log,
+                                        post_action_observe=lambda bundle: self._observe(       # #60
+                                            bundle_id=bundle, settle=False, read_budget_s=POST_ACTION_READ_S))
             try:
                 result = orchestrator.run_command(session_chooser, observe_bundle)
             except Exception as e:

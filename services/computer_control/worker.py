@@ -110,6 +110,7 @@ class ObserveCommand(_Strict):
     pid: Optional[int] = Field(None, ge=1)
     frontmost: bool = False
     settle: bool = True
+    read_budget_s: Optional[float] = Field(None, gt=0, le=4.0)   # DECISIONS.md #60: a shorter walk time budget
 
     @model_validator(mode="after")
     def _one_scope(self):
@@ -353,9 +354,10 @@ class ComputerControlWorker:
         return self._await_probe(self.probe_timeout_s)
 
     def observe(self, *, bundle_id: Optional[str] = None, pid: Optional[int] = None, frontmost: bool = False,
-                settle: bool = True) -> ObserveResult:
+                settle: bool = True, read_budget_s: Optional[float] = None) -> ObserveResult:
         """Read-only observation through the worker. Refused (fail-closed) unless the worker is READY."""
-        command = ObserveCommand(bundle_id=bundle_id, pid=pid, frontmost=frontmost, settle=settle)
+        command = ObserveCommand(bundle_id=bundle_id, pid=pid, frontmost=frontmost, settle=settle,
+                                 read_budget_s=read_budget_s)
         if self._status.state is not WorkerState.READY:
             return ObserveResult(status="NOT_READY", reason=f"WORKER_{self._status.state.value}")
         try:
@@ -481,7 +483,7 @@ def _runtime():
 
 def _run_observe(command: "ObserveCommand") -> ObserveResult:
     return _runtime().observe(bundle_id=command.bundle_id, pid=command.pid, frontmost=command.frontmost,
-                              settle=command.settle)
+                              settle=command.settle, read_budget_s=command.read_budget_s)
 
 
 def _run_act(command: "ActCommand") -> ActionResult:
