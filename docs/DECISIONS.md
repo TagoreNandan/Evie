@@ -1550,4 +1550,14 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   unchanged. Claude API excluded from the runtime (labels would leave the Mac); local open LLM only after a measured
   RAM/latency spike.
 - **Corpus:** `docs/benchmark/tasks_v3_draft.md`, 124 phrases, 9 apps, targets unverified until a read-only menu dump.
-- **Status:** PROPOSED. No code until the owner approves.
+- **Owner ruling (10 Dec):** steps 1 and 2 approved; steps 3-5 need separate approval. Added to #75a's scope: the
+  gate's risk classifier must cover menu titles (Empty Trash, Delete, Erase, etc.), with tests.
+- **Step 1 done (read-only):** `docs/benchmark/tools/menu_dump.py` read the 9 apps' menu bars live (123-454 items;
+  Safari 2,879 ms, others 178-495 ms). 81 menu-path rows checked; 22 rows fixed (paths renamed, toggles given a setup,
+  Preview rows 99-100 replaced, Settings targets re-described); all 81 now exist (17 enabled, 59 disabled in the
+  background read, 5 toggles in their other state). Frozen as `docs/benchmark/tasks_v3.md` (124 phrases);
+  fixture `docs/benchmark/fixtures/refuse.html` for rows 117-120.
+- **Step 2 done (read-only):** `docs/benchmark/tools/score_v3.py`; `docs/benchmark/results_v3_baseline.md`:
+  **25/124**, P4 menu 4/73, 1 false action (row 116, compound split), 7 wrong actions (6 from the provider selector's
+  tier-1 word-overlap clicks), 8 refused for another reason. Gate coverage of menu titles in the same file.
+- **Status:** PROPOSED (steps 3-5 not approved). Steps 1-2 are read-only tools and docs.
