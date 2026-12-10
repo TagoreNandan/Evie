@@ -12,6 +12,7 @@ import time
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from services import debug_transcripts
+from services.stt import transcript_session
 from services.computer_control.fast_path import _TEXT
 from services.stt.capture import SessionMic
 from services.stt.engine import WhisperEngine
@@ -162,6 +163,12 @@ class VoiceInput:
                 self.feedback.sound("refused")
                 return
             self.panel.show(result.text)                   # #56: shown on screen only, never logged
+            if transcript_session.enabled():               # DECISIONS.md #71: written to the temp file, never run
+                from services.computer_control_router import parsed_commands, verb_class
+                verbs = ",".join(verb_class(c) for c in parsed_commands(result.text)) or "NONE"
+                transcript_session.record(self._utterances, verbs, result.text)
+                self._emit(f"TRANSCRIPT_SESSION n={self._utterances} verbs={verbs}")
+                return
             debug_transcripts.record("whisper_heard", text=result.text)       # opt-in only (DECISIONS.md #28)
             if is_dictation(result.text):
                 self._emit("STT_REFUSED DICTATION_CONFIRMATION_NOT_BUILT")

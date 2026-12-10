@@ -85,6 +85,10 @@ child.environment = [
 if ProcessInfo.processInfo.environment["EVIE_DEBUG_TRANSCRIPTS"] == "1" {
     child.environment?["EVIE_DEBUG_TRANSCRIPTS"] = "1"
 }
+// DECISIONS.md #71: the one-off transcript session (writes ~/evie_transcripts_tmp.txt, runs nothing), only when exactly "1".
+if ProcessInfo.processInfo.environment["EVIE_TRANSCRIPT_SESSION"] == "1" {
+    child.environment?["EVIE_TRANSCRIPT_SESSION"] = "1"
+}
 
 // DECISIONS.md #29: push-to-talk. In voice_automation_service mode the launcher registers Control+Option+E with
 // Carbon RegisterEventHotKey (no permission needed, ruling #19) and writes PTT_DOWN / PTT_UP lines to the child's

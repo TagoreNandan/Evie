@@ -1439,3 +1439,19 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
     `CONFIRM_MEDIUM:DISCARD` (label hash `50deb5d10c`, the post-#70 hash), "yes" → row 1559 `click_element` SUCCESS.
   - **Part 3 TESTED only:** a whispered "yes" measured -36 dBFS, above the -40 dBFS threshold, so the re-ask was not
     exercised live.
+
+### 71. One-off transcript session (outside the benchmark)
+
+- **Why:** tasks 5, 8 and 9 failed in runs 2-4 on what whisper wrote (`PARSED RELOAD`; exact labels "list view" /
+  "gallery view" instead of the near misses), which the codes cannot show. Owner-approved, one session, outside the
+  benchmark.
+- **Implemented:** `services/stt/transcript_session.py`. Off unless `EVIE_TRANSCRIPT_SESSION=1` (the signed launcher
+  passes it only when exactly "1"). When on, `VoiceInput` appends `n<TAB>verb classes<TAB>raw transcript` to
+  `~/evie_transcripts_tmp.txt` (0600) after each decode and does **not** run the command (no screen read, no action,
+  no audit row, nothing in `evie.db`); `service.out` gets `TRANSCRIPT_SESSION n=<n> verbs=<codes>` only. After the
+  session the owner pastes the file back, then it is deleted and the service restarted without the flag.
+- **Expectation change:** `test_debug_transcripts.py::test_the_signed_launcher_passes_only_this_flag_and_only_as_1`
+  allowed exactly one inherited environment variable; it now requires exactly these two (`EVIE_DEBUG_TRANSCRIPTS`,
+  `EVIE_TRANSCRIPT_SESSION`), each only as "1".
+- **Tests:** `tests/test_transcript_session.py` (9; all fail on the previous code). Suite 2802 passed (was 2793).
+- **Status:** IMPLEMENTED and TESTED; not run live.

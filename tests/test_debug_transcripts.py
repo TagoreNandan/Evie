@@ -115,6 +115,10 @@ def test_the_debug_log_is_gitignored():
 
 def test_the_signed_launcher_passes_only_this_flag_and_only_as_1():
     src = (ROOT / "packaging/macos/EvieLauncher.swift").read_text(encoding="utf-8")
-    assert src.count('ProcessInfo.processInfo.environment[') == 1
+    # DECISIONS.md #71 (was: exactly one inherited variable): exactly these two, each passed only as "1".
+    import re
+    assert sorted(re.findall(r'ProcessInfo\.processInfo\.environment\["([A-Z_]+)"\] == "1"', src)) == \
+        ["EVIE_DEBUG_TRANSCRIPTS", "EVIE_TRANSCRIPT_SESSION"]
+    assert src.count('ProcessInfo.processInfo.environment[') == 2
     assert 'ProcessInfo.processInfo.environment["EVIE_DEBUG_TRANSCRIPTS"] == "1"' in src
     assert 'child.environment?["EVIE_DEBUG_TRANSCRIPTS"] = "1"' in src
