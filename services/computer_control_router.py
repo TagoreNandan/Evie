@@ -139,6 +139,15 @@ def is_dictation_command(command: str) -> bool:
     return bool(m and m.group("text"))
 
 
+# DECISIONS.md #64: action results whose reason is about which app is in front; their readings are logged as codes
+_FRONTMOST_REASONS = frozenset({"READINGS_DISAGREE", "TARGET_APP_NOT_ACTIVE", "FRONTMOST_SOURCES_DISAGREE",
+                                "TARGET_APP_NOT_FRONTMOST"})
+
+
+def _codes(value) -> str:
+    return re.sub(r"[^A-Za-z0-9._:,=|-]", "", str(value).replace(" ", "|"))[:300] if value else "-"
+
+
 def verb_class(command: str) -> str:
     """A closed verb-class code for `1 PARSED` (never the words)."""
     first = re.sub(r"[^a-z-]", "", (command.split() or [""])[0].lower())
@@ -734,7 +743,14 @@ class ComputerControlRuntime:
         return result
 
     def _act(self, request, utterance, allowed_apps):
-        return self.worker.act(request, utterance=utterance, allowed_apps=allowed_apps)
+        result = self.worker.act(request, utterance=utterance, allowed_apps=allowed_apps)
+        reason = str(getattr(result, "reason", None) or "")
+        if result is not None and getattr(result, "status", None) is not ActionStatus.SUCCESS and (
+                "FRONTMOST" in reason or reason in _FRONTMOST_REASONS):
+            ev = result.evidence or {}
+            print(f"3 FRONTMOST reason={reason_code(reason)} at_act={_codes(ev.get('frontmost_sources'))} "    # #64
+                  f"after={_codes(ev.get('frontmost_after_sources'))}", flush=True)
+        return result
 
     def _done(self, summary: Dict[str, Any], started: float) -> Dict[str, Any]:
         summary["seconds"] = round(time.monotonic() - started, 3)

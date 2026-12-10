@@ -23,6 +23,7 @@ ASK / BLOCKED / STOP never reach the resolver, gate or worker; DONE is a claim t
 Both loops share one execution helper, so there is still exactly one worker call site.
 """
 
+import re as _re
 from typing import Any, Callable, Dict, FrozenSet, List, Literal, Optional, Tuple, get_args
 
 from pydantic import Field, model_validator
@@ -490,8 +491,11 @@ class Orchestrator:
             if obs is None:
                 return self._result()
             if expected_front is not None and (obs.frontmost.bundle_id if obs.frontmost else None) != expected_front:
-                self._event("STOP", f"USER_TAKEOVER expected={expected_front} "
-                                    f"actual={obs.frontmost.bundle_id if obs.frontmost else None}", iteration)
+                actual = obs.frontmost.bundle_id if obs.frontmost else None
+                diagnostic = _re.sub(r"[^A-Za-z0-9._:,= -]", "", obs.frontmost_diagnostic or "-")[:200]
+                print(f"3 FRONTMOST reason=USER_TAKEOVER expected={expected_front} actual={actual} "    # #64
+                      f"readings={diagnostic.replace(' ', '')}", flush=True)
+                self._event("STOP", f"USER_TAKEOVER expected={expected_front} actual={actual}", iteration)
                 self._ask("The active app changed unexpectedly. Should I continue?", obs, "USER_TAKEOVER")
                 return self._result()
 

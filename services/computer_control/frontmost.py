@@ -11,6 +11,7 @@ frontmost app is then unknown, never guessed, and nothing is activated to resolv
 fabricated "frontmost" value is what this check replaces.)
 """
 
+import re
 from typing import Optional, Sequence, Tuple
 
 from pydantic import Field
@@ -52,3 +53,18 @@ def cross_check(readings: Sequence[FrontmostReading], min_sources: int = MIN_AGR
         return FrontmostCheck(agreed=False, readings=readings, diagnostic="DISAGREE: same bundle, different pids")
     return FrontmostCheck(agreed=True, app=votes[0].app, readings=readings,
                           diagnostic=f"AGREED: {len(votes)} sources")
+
+
+_UNSAFE = re.compile(r"[^A-Za-z0-9._:-]")
+
+
+def readings_code(check: Optional[FrontmostCheck]) -> str:
+    """DECISIONS.md #64: which readings named which app, as codes only (bundle ids and error codes), e.g.
+    "INSUFFICIENT_SOURCES nsworkspace=com.apple.Notes,ax_focused_application=AX_ERROR:-25204,app_ax_frontmost=..."."""
+    if check is None:
+        return "-"
+    kind = _UNSAFE.sub("", check.diagnostic.split(":")[0])[:40] or "UNKNOWN"
+    parts = [f"{_UNSAFE.sub('', r.source)[:32]}="
+             f"{_UNSAFE.sub('', r.app.bundle_id if r.app is not None else (r.error or 'NONE'))[:80]}"
+             for r in check.readings]
+    return f"{kind} {','.join(parts)}"[:300]

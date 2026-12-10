@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, FrozenSet, Optional, Protocol, Tuple
 
 from services.computer_control.actions import get_definition
-from services.computer_control.frontmost import FrontmostCheck
+from services.computer_control.frontmost import FrontmostCheck, readings_code
 from services.computer_control.gate import DEFAULT_POLICY, GatePolicy, context_for, evaluate
 from services.computer_control.models import (
     ActionRequest,
@@ -97,6 +97,10 @@ CLIPBOARD_VERIFY_MAX_S = 1.0
 QUIT_VERIFY_MAX_S = 8.0
 ALIGNMENT_LABELS = ("align left", "align center", "align right", "fully justify")
 AX_INVALID_ELEMENT = -25202
+# DECISIONS.md #64: Finder's view buttons return kAXErrorActionUnsupported from AXPress yet perform it (reproduced 10
+# Dec: 3 of 3 presses of "gallery view" switched the view and returned -25205). For a click, that error is therefore
+# not proof of failure: the press is judged by the same state verification as any click, never retried.
+AX_ACTION_UNSUPPORTED = -25205
 MAX_OBSERVATION_AGE_S = 60.0
 SETTLE_POLL_S = 0.1
 SETTLE_MAX_S = 1.5
@@ -197,7 +201,8 @@ def execute_action(request: ActionRequest, *, utterance: str, allowed_apps: Froz
     requested_at = now()
     evidence: Dict[str, Any] = {"obs_before": request.obs_id, "frontmost_agreed": frontmost.agreed,
                                 "frontmost": frontmost.app.bundle_id if frontmost.app else None,
-                                "frontmost_sources": ",".join(frontmost.sources)[:120]}
+                                # DECISIONS.md #64: each reading as a code (which source named which app)
+                                "frontmost_sources": readings_code(frontmost)[:200]}
     base = dict(session_id=request.session_id, step=request.step, op=request.op, requested_at=requested_at)
 
     def not_executed(status: ActionStatus, reason: str) -> ActionResult:
@@ -347,13 +352,16 @@ def _run(runner, request, element, window, handles, text, backend, evidence, bas
     common = dict(**base, mechanism=mechanism, executed_start=executed_start, executed_end=executed_end,
                   latency_ms=latency_ms, ax_error=err,
                   state_layers=get_definition(request.op).state_layers)
-    if err != 0:
+    judged_by_state = err == AX_ACTION_UNSUPPORTED and request.op is Op.CLICK_ELEMENT      # #64
+    if err != 0 and not judged_by_state:
         refreshed = reobserve(cache.observation.app.pid)
         new_cache = ObservationCache(*refreshed, taken_monotonic=clock()) if refreshed else None
         evidence["obs_after"] = refreshed[0].obs_id if refreshed else None
         return ActionResult.executed(execution=ExecutionStatus.ERROR, verification=VerificationStatus.NOT_APPLICABLE,
                                      fingerprint_changed=False, evidence=_capped(evidence), reason=f"AX_ERROR:{err}",
                                      **common), new_cache
+    if judged_by_state:
+        evidence["ax_error_reported"] = err
     after_state = _settled(after, clock, sleep)
     outcome: VerificationResult = verify(before, after_state)
     refreshed = reobserve(cache.observation.app.pid)  # fresh observation: the old one is spent
@@ -375,6 +383,10 @@ def _run(runner, request, element, window, handles, text, backend, evidence, bas
     state_changed = changed or (outcome.status is VerificationStatus.VERIFIED)
     evidence.update(obs_after=refreshed[0].obs_id if refreshed else None, verifier=outcome.reason,
                     ui_changed=changed, state_changed=state_changed)
+    if judged_by_state and outcome.status is not VerificationStatus.VERIFIED:    # #64: no change - the error stands
+        return ActionResult.executed(execution=ExecutionStatus.ERROR, verification=VerificationStatus.NOT_APPLICABLE,
+                                     fingerprint_changed=changed, evidence=_capped(evidence), reason=f"AX_ERROR:{err}",
+                                     **common), new_cache
     evidence.update({k: v for k, v in outcome.evidence.items() if k not in evidence})
     return ActionResult.executed(execution=ExecutionStatus.EXECUTED, verification=outcome.status,
                                  fingerprint_changed=changed, evidence=_capped(evidence), verified_at=now(),
@@ -728,10 +740,16 @@ def _activate(request, obs, allowed_apps, backend, frontmost, reobserve, recheck
     # Independent verification: poll the cross-check (bounded) until it agrees on the target, or give up.
     launched = app is None
     limit = LAUNCH_VERIFY_MAX_S if launched else ACTIVATION_VERIFY_MAX_S
+    def on_target(check) -> bool:
+        """#64: agreed on the target AND the target does not itself still report "not frontmost" (a busy app's own
+        AXFrontmost lags the other readings; run 1 row 1400 READINGS_DISAGREE)."""
+        if not (check.agreed and check.app is not None and check.app.bundle_id == args.bundle_id):
+            return False
+        return backend.app_reports_frontmost(check.app.pid) is not False
+
     after = recheck_frontmost()
     started = clock()
-    while not (after.agreed and after.app is not None and after.app.bundle_id == args.bundle_id) \
-            and clock() - started < limit:
+    while not on_target(after) and clock() - started < limit:
         sleep(SETTLE_POLL_S)
         after = recheck_frontmost()
     # The target's pid is resolved AFTER the window: a launched app has no pid before it, and the frontmost
@@ -746,7 +764,7 @@ def _activate(request, obs, allowed_apps, backend, frontmost, reobserve, recheck
     is_active = backend.is_active(target_pid) if running and target_pid else None
     evidence.update(frontmost_after=after.app.bundle_id if after.app else None, frontmost_after_agreed=after.agreed,
                     frontmost_after_diagnostic=after.diagnostic[:120],
-                    frontmost_after_sources=",".join(after.sources)[:120], target_ax_frontmost_after=ax_front,
+                    frontmost_after_sources=readings_code(after)[:200], target_ax_frontmost_after=ax_front,   # #64
                     target_is_active_after=is_active, target_running_after=running)
 
     refreshed = reobserve(target_pid) if running and target_pid else None           # fresh observation of the activated app

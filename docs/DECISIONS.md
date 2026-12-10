@@ -1166,4 +1166,43 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   toolbar present; a growing list still settles; no `AXVisibleRows` still caps) plus the visible-only walk, the
   fingerprint, the 200 threshold, the header, and non-collection roles). All 8 fail on the previous code: 5 by
   behaviour, 3 guards only because `large_collections` is new. Suite 2697 passed (was 2689).
-- **Status:** IMPLEMENTED and TESTED; not run live. Timings are unmeasured until the live check.
+- **Status:** **LIVE-VALIDATED** (owner's live check, 10 Dec, row 1434): "click new message" from the Mail Inbox;
+  the Inbox look took 1.75 s, `settled=yes caps=-` (run 1: 8.3 s, `caps=children,time`, never settled); the split group
+  read 251 nodes in 609 ms (`mail_subtrees.py`, was 3,601 nodes in 8,671 ms).
+
+### 64. Frontmost readings are logged as codes; activation waits for a lagging own reading; a -25205 click is judged by state
+
+- **Diagnosis (benchmark run 1; read-only probes 10 Dec):**
+  - **Row 1431 (Notes paste, `TARGET_APP_NOT_FRONTMOST`):** the executor checks agreement first
+    (`FRONTMOST_UNRESOLVED`), so at act time the readings **agreed on an app other than Notes**, about 14 s after the
+    look that saw Notes in front (Notes' two looks took 7.95 s and 5.94 s). Blocking was correct: keys must never go
+    to whichever app is really in front. Which app it was is unknown (not recorded). Not a timeout: a relaxed rule
+    would not have helped, and the current rule already accepts NSWorkspace plus one agreeing reading.
+  - **Row 1400 (Mail activation, `READINGS_DISAGREE`):** the verification loop stopped as soon as the readings agreed,
+    then read Mail's own `AXFrontmost` once; the verifier rejects a target that still says False. Mail was busy (its
+    1,973-row list, #63), so its own reading most likely lagged (unproven; not recorded).
+  - **Row 1430 (`USER_TAKEOVER` after "open Notes"):** the next look's frontmost differed or was unresolved; not
+    recorded.
+  - Probe: the system-wide `AXFocusedApplication` reading failed at once (`AX_ERROR:-25204`, 0-25 ms) with an
+    Electron IDE in front, so it is often a non-vote; a longer AX timeout would not change that. Evie's overlay
+    process (#56) runs as an accessory app and was never active; nothing points to it.
+  - **Row 1424 (Finder "gallery view", `AX_ERROR` -25205):** the button lists `AXPress` in icon and list view, and
+    pressing it through AX returned -25205 (`kAXErrorActionUnsupported`) **and switched the view** in 3 of 3 tries.
+    The run 1 click most likely worked; Evie reported FAILED because it trusted the error code.
+- **Owner ruling, implemented:**
+  1. **Readings as codes:** `frontmost.readings_code` (e.g. `INSUFFICIENT_SOURCES nsworkspace=com.apple.Notes,
+     ax_focused_application=AX_ERROR:-25204,app_ax_frontmost=...`) is stored in the action evidence
+     (`frontmost_sources`, and `frontmost_after_sources` for activation). The router prints
+     `3 FRONTMOST reason=<code> at_act=<readings> after=<readings>` for any non-success whose reason is about the front
+     app; a `USER_TAKEOVER` prints `3 FRONTMOST reason=USER_TAKEOVER expected=<bundle> actual=<bundle> readings=...`.
+     Bundle ids and error codes only.
+  2. **Activation:** the verification poll continues (same limit) while the target's own `AXFrontmost` is False; an
+     app that gives no own reading (None) is not held to the limit. The acceptance rule is unchanged.
+  3. **Click with -25205:** for `click_element` only, AXPress returning -25205 is not taken as failure: the click is
+     judged by the normal state verification. Changed: SUCCESS/VERIFIED with `ax_error=-25205` and
+     `ax_error_reported` in the evidence. Unchanged state: FAILED `AX_ERROR:-25205` as before. Never retried; other AX
+     errors and other ops are unchanged. Task 9 keeps its phrase (not re-scoped).
+- **Not changed:** the frontmost acceptance rule (two agreeing readings, none disagreeing).
+- **Tests:** `tests/test_frontmost_and_ax_error.py` (17; 9 fail on the previous code, 8 guard unchanged paths). The
+  `USER_TAKEOVER` print is not covered by a test. Suite 2714 passed (was 2697).
+- **Status:** IMPLEMENTED and TESTED; not run live.
