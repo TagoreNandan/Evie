@@ -71,7 +71,10 @@ For each [label] task, with the app in front and the task's setup in place:
 cd ~/Desktop/Evie && python3 docs/benchmark/check_phrase.py <bundle id> "<phrase>"
 ```
 
-The checker decides as if the app were frontmost (it runs from a terminal, which is). It observes the app's
+The checker decides as if the app were frontmost (it runs from a terminal, which is). Bring the app to the front
+first (`osascript -e 'tell application "<App>" to activate'; sleep 2; chk ...`): Safari and Finder report toolbar
+buttons disabled while they are not active (10 Dec: Safari's Tab Overview read `CONTROL_DISABLED` and "show
+sidebar" was not proposed until Safari was activated; #64, #65). It observes the app's
 **focused window** only (#57), so the task's window must be the focused one in that app. The first line prints
 `windows=` and `evie_window_excluded=`; `evie_window_excluded=1` means the Evie page window is focused (Safari).
 

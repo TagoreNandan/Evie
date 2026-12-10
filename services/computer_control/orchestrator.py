@@ -218,6 +218,8 @@ class Orchestrator:
             self._event("OBSERVE", f"{obs.obs_id} app={obs.app.bundle_id} "
                                    f"frontmost={obs.frontmost.bundle_id if obs.frontmost else None}")
             state = self.session.observe(obs)
+            if self.session.is_terminal and self.session.stop_reason == "OBSERVATION_DEGRADED":
+                self._audit_decision({}, obs)               # DECISIONS.md #65: an incomplete-read refusal is audited
             if self._stopped("after_observe"):
                 return None
             if state is SessionState.CHOOSING:

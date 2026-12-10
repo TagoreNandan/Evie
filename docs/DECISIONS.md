@@ -1206,3 +1206,31 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
 - **Tests:** `tests/test_frontmost_and_ax_error.py` (17; 9 fail on the previous code, 8 guard unchanged paths). The
   `USER_TAKEOVER` print is not covered by a test. Suite 2714 passed (was 2697).
 - **Status:** IMPLEMENTED and TESTED; not run live.
+
+### 65. Run 2's Safari refusals were the Start Page, not #63; incomplete-read refusals are now audited
+
+- **Report:** run 2 aborted at task 4: every Safari look `caps=children`, 129 targets, settled; Evie said it couldn't
+  read the window; no audit rows. Suspected: #63 sending a 200-paragraph web area into the large-collection path.
+- **Diagnosis (read-only, 10 Dec):**
+  - **Not a #63 regression.** The pre-#63 observer (`c182107~1`, separate checkout) gives the identical result on the
+    same window: 129 targets, `caps=children`, settled, 142 nodes. #63 only reads tables, outlines and lists with more
+    than 200 children through `AXVisibleRows`; every other element keeps the 500-child slice.
+  - **The window was not F2.** Safari's front tab was the Start Page (`favorites://`, 2 tabs; run 1 had 3). Its
+    `AXCollectionList` holds `AXSectionList`s that report 69 and 23 children but return only 20 from `AXChildren`
+    (they do expose `AXVisibleChildren`: 11 and 23). 20 < 69 is the children cap, so the read is incomplete and refused.
+  - **With F2 loaded** (long.html in the front tab), tasks 4-6 read `caps=-` (150 targets). With the terminal in front,
+    Safari reported Tab Overview disabled (`CONTROL_DISABLED`) and "show sidebar" was not proposed; with Safari active:
+    task 4 tier 1 ALLOW, task 5 tier 1 ALLOW, task 6 tier 3 "Did you mean show sidebar?".
+- **Implemented:** an `OBSERVATION_DEGRADED` refusal writes one audit row (BLOCKED, `OBSERVATION_DEGRADED`), like
+  #55's `OBSERVATION_NOT_SETTLED` (`Orchestrator._fresh_observation`). Reply unchanged.
+- **Not changed (owner to rule):** lists that return fewer children than they report (Safari's Start Page) still
+  count as the children cap. Possible fix: read such a list through `AXVisibleChildren`, as #63 does with
+  `AXVisibleRows`.
+- **Docs:** `run2_sheet.md` checks that F2's front tab is the long page before task 4; `tasks_v1.md` says to activate
+  the app before running the checker.
+- **Tests:** `tests/test_degraded_reads.py` (6): the 200-paragraph web area reads completely with no cap and is not a
+  collection; a web area is never read through `AXVisibleRows`; a non-list element keeps the 500 limit; a
+  short-returning list stays a children cap (pinned); the refusal is audited; the reply is unchanged. Only the audit
+  test fails on the previous code (the other five pass on both: there was no regression to catch). Suite 2720 passed
+  (was 2714).
+- **Status:** IMPLEMENTED and TESTED; not run live.

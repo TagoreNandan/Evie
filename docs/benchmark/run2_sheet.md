@@ -41,6 +41,10 @@ set each task's clipboard by hand where listed, so no task depends on an earlier
 
 ### A. Safari (F2 window: the EvieBench long page tab focused)
 
+Before task 4, check the front tab is F2, not the Start Page (run 2's first attempt read the Start Page and every
+look was refused as incomplete, #65): `osascript -e 'tell application "Safari" to get name of current tab of front
+window'` must print `EvieBench long page`.
+
 | Order | Task | Setup (one line) | Say | PASS looks like |
 |---|---|---|---|---|
 | 1 | 4 | F2 tab focused, no tab overview showing | "click tab overview" | Tab overview grid appears; `click_element` SUCCESS. Then press Escape. |
