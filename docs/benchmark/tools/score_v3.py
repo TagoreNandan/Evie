@@ -67,14 +67,23 @@ def decide(phrase, obs):
     if is_dictation_command(phrase):
         return BlockedDecision(reason="DICTATION_CONFIRMATION_NOT_BUILT"), None, None, "router"
     parts = normalize_conversational_intent(phrase) or [phrase]
-    if len(parts) > 1:                                                      # DECISIONS.md #77
-        verdict = precheck([normalize_voice_transcript(p)[1] or p for p in parts], obs)
+    commands = [normalize_voice_transcript(p)[1] or p for p in parts]
+    if len(parts) > 1:                                                      # DECISIONS.md #77, words first
+        verdict = precheck_words(commands)
         if verdict is not None:
             return verdict, None, None, "router"
     part = parts[0]                                                         # the router runs each part on its own
     cmd = normalize_voice_transcript(part)[1] or part
     if classify(cmd) is None and not re.match(r"^\s*(?:click|select|press|tap)\s+(?:on\s+)?\S", cmd, re.I):
         return BlockedDecision(reason="NOT_A_COMMAND"), None, None, "router"
+    if obs is None:                                                         # only now is the screen read
+        return BlockedDecision(reason="NO_OBSERVATION"), None, None, "observer"
+    if obs.caps_hit:
+        return BlockedDecision(reason="OBSERVATION_DEGRADED"), None, None, "observer"
+    if len(parts) > 1:
+        verdict = precheck_screen(commands, obs)
+        if verdict is not None:
+            return verdict, None, None, "router"
     out = choose(normalize_voice_transcript(part)[1] or part, obs)
     d = out.decision
     if isinstance(d, ValidatedAction):
@@ -86,8 +95,8 @@ def decide(phrase, obs):
     return d, None, None, out.source
 
 
-def precheck(commands, obs):
-    """The router's #77 compound pre-check on the cached observation: a refusal, the up-front question, or None."""
+def precheck_words(commands):
+    """The router's #77 compound pre-check, part 1 (the words alone): a refusal or None."""
     for cmd in commands:
         fp = classify(cmd)
         if fp is None and not _CLICK_COMMAND.match(cmd):
@@ -97,6 +106,11 @@ def precheck(commands, obs):
         reason = str((fp.decision or {}).get("reason") or "") if fp is not None and fp.kind == "DECISION" else ""
         if fp is not None and (fp.decision or {}).get("status") == "BLOCKED" and _TEXT_REFUSAL.search(reason):
             return BlockedDecision(reason=f"COMPOUND_REFUSED:{reason}")
+    return None
+
+
+def precheck_screen(commands, obs):
+    """Part 2 (one read of the screen): a refusal, the up-front question, or None."""
     asks = False
     for cmd in commands:
         d = choose(cmd, obs).decision
@@ -164,22 +178,23 @@ def score(n, app, phrase, prim, target, gate, obs):
 
 def main(path):
     from services.computer_control.macos_ax import observe_request
-    cache, results = {}, []
+    cache, results, coverage = {}, [], defaultdict(list)
     for n, app, phrase, prim, target, gate in rows(path):
         bundle = APPS[app]
         if bundle not in cache:
-            r = observe_request(bundle_id=bundle, settle=False)
+            r = observe_request(bundle_id=bundle, settle=False, include_menus=True)      # #75a: menus as data
             o = r.observation
             cache[bundle] = (o.model_copy(update={"frontmost": o.app}) if o is not None else None,
                              f"{r.status}:{r.reason}")
         obs, why = cache[bundle]
-        if obs is None:
-            res, code = "FAIL", f"NO_OBSERVATION {why}"
-        elif obs.caps_hit:
-            res, code = "FAIL", "OBSERVATION_DEGRADED"
-        else:
-            res, code = score(n, app, phrase, prim, target, gate, obs)
+        res, code = score(n, app, phrase, prim, target, gate, obs)
         results.append((n, app, prim, gate, res))
+        if obs is not None and "›" in target:                     # the menu read does not depend on the window read                    # #75a: is the expected item in the menu read?
+            want = tuple(normalize(x.strip().replace("…", "")) for x in re.sub(r"\s*\(.*\)$", "", target).split("›"))
+            have = {tuple(normalize(x.replace("…", "")) for x in m.menu_path) for m in obs.menu_targets}
+            coverage[app if app in APPS else "?"].append(want in have)
+            if want not in have:
+                print(f"     menu path not in the read: row {n} ({app})")
         print(f"{n:4d} {prim:6s} {res:12s} {code}")
     by_prim, by_app = defaultdict(Counter), defaultdict(Counter)
     for n, app, prim, gate, res in results:
@@ -187,6 +202,8 @@ def main(path):
         by_app[app][res] += 1
     total = Counter(r[4] for r in results)
     print(f"\nTOTAL rows={len(results)} " + " ".join(f"{k}={v}" for k, v in sorted(total.items())))
+    flat = [x for v in coverage.values() for x in v]
+    print(f"menu vocabulary (#75a): {sum(flat)}/{len(flat)} expected menu paths present in the live menu read")
     for title, table in (("by primitive", by_prim), ("by app", by_app)):
         print(title)
         for k in sorted(table):

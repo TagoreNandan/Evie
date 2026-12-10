@@ -242,7 +242,7 @@ def frontmost_readings(backend) -> List[FrontmostReading]:
 
 def observe_request(*, bundle_id: Optional[str] = None, pid: Optional[int] = None, frontmost: bool = False,
                     settle: bool = True, limits: ObserverLimits = DEFAULT_LIMITS, backend=None,
-                    policy: Optional[GatePolicy] = None, with_handles: bool = False):
+                    policy: Optional[GatePolicy] = None, with_handles: bool = False, include_menus: bool = False):
     """Observe one ALREADY-RUNNING app, read-only. Never launches, activates or focuses anything.
     Returns an ObserveResult, or (ObserveResult, handles) for the worker runtime when with_handles=True."""
     started = time.monotonic()
@@ -275,7 +275,8 @@ def observe_request(*, bundle_id: Optional[str] = None, pid: Optional[int] = Non
         policy = policy or GatePolicy(evie_pids=DEFAULT_POLICY.evie_pids | {os.getpid(), os.getppid()})
         observation, handles = observe_app_with_handles(
             backend, backend.app_element(app.pid), app, frontmost_check=check, running_apps=backend.running_apps(),
-            screens=backend.screens(), policy=policy, limits=limits, settle=settle)
+            screens=backend.screens(), policy=policy, limits=limits, settle=settle,
+            include_menus=include_menus)                                        # DECISIONS.md #75a: opt-in
     except Exception as e:
         return done("ERROR", macos_probe._err(e))
     if observation.restricted:

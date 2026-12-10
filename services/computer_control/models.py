@@ -390,6 +390,8 @@ class ObservedTarget(_Strict):
     child_indices: Tuple[int, ...] = Field(default=(), max_length=500)
     container_type: Optional[str] = Field(None, max_length=64)
     on_screen: Optional[bool] = None
+    menu_path: Tuple[str, ...] = Field(default=(), max_length=4)   # DECISIONS.md #75a: a menu item's titles, top first
+    shortcut: Optional[str] = Field(None, max_length=16)          # #75a: display only (e.g. "⌘N"); never sent as keys
 
     @model_validator(mode="before")
     @classmethod
@@ -512,6 +514,9 @@ class Observation(_Strict):
     ax_errors: Tuple[AXErrorRecord, ...] = Field(default=(), max_length=200)
     caps_hit: Tuple[str, ...] = ()               # depth / nodes / time / children: the tree is NOT complete
     menu_bar_pruned: bool = False
+    # DECISIONS.md #75a: the app's menu bar, read only when asked; separate from `targets` (indexes 0..m-1 of their own)
+    menu_targets: Tuple[ObservedTarget, ...] = Field(default=(), max_length=500)
+    menu_truncated: bool = False
     evie_self: EvieSelfStatus = EvieSelfStatus.UNKNOWN
     restricted: Optional[str] = Field(None, max_length=64)   # set when the app may not be observed at all
     web_area_present: bool = False
@@ -535,6 +540,9 @@ class Observation(_Strict):
                 raise ValueError("target indexes must be 0..n-1 in observation order")
             if t.window_index is not None and t.window_index >= len(self.windows):
                 raise ValueError(f"target {t.index} references window {t.window_index}, which was not observed")
+        for position, t in enumerate(self.menu_targets):                   # DECISIONS.md #75a
+            if t.obs_id != self.obs_id or t.index != position or not t.menu_path:
+                raise ValueError("menu targets must belong to this observation, be indexed 0..m-1 and carry a path")
         return self
 
     @property

@@ -58,7 +58,9 @@ _FREE_IN_CONFIRM_BUNDLES = frozenset({Op.ACTIVATE_APP, Op.QUIT_APP, Op.SCROLL, O
 # DECISIONS.md #54: send and delete labels are MEDIUM and confirmable on a click; the rest stay HIGH and refused.
 CONFIRM_LEXICON = {"send": "SEND", "delete": "DELETE", "remove": "DELETE", "trash": "DELETE",
                    # DECISIONS.md #70: buttons that throw away unsaved work ask first (data, matched on normalised text)
-                   "don't save": "DISCARD", "dont save": "DISCARD", "do not save": "DISCARD", "discard": "DISCARD"}
+                   "don't save": "DISCARD", "dont save": "DISCARD", "do not save": "DISCARD", "discard": "DISCARD",
+                   # DECISIONS.md #75a: menu commands (and buttons) that throw away history or edits ask first
+                   "clear history": "CLEAR", "empty caches": "CLEAR", "revert": "REVERT"}
 DESTRUCTIVE_LEXICON = (
     "buy", "pay", "purchase", "submit", "sign in", "log in",
     "allow", "install", "erase", "confirm", "unsubscribe", "share", "post",
@@ -67,7 +69,7 @@ DESTRUCTIVE_LEXICON = (
 _DESTRUCTIVE = re.compile(r"\b(" + "|".join(re.escape(w) for w in DESTRUCTIVE_LEXICON) + r")\b")
 _CONFIRMABLE_WORD = re.compile(r"\b(" + "|".join(re.escape(w) for w in CONFIRM_LEXICON) + r")\b")
 _LABEL_OPS = (Op.PRESS, Op.CLICK_ELEMENT, Op.MENU_ITEM_SELECT, Op.SELECT_ELEMENT)
-CONFIRMABLE_OPS = frozenset({Op.PRESS, Op.CLICK_ELEMENT})     # one target, no arguments: replayable after "yes"
+CONFIRMABLE_OPS = frozenset({Op.PRESS, Op.CLICK_ELEMENT, Op.MENU_ITEM_SELECT})   # one target, no arguments (#75a)
 CONFIRM_PREFIX, CONFIRMED_PREFIX = "CONFIRM_MEDIUM:", "CONFIRMED:"
 
 # Operations whose effect is routed through the app's main document (e.g. format bar), or which
@@ -261,7 +263,9 @@ def context_for(op: Op, args: OpArgs, target: Optional[ResolvedTarget], observat
         known = {a.bundle_id: a for a in observation.running_apps}
         app = known.get(args.bundle_id) or AppIdentity(bundle_id=args.bundle_id, pid=0)
         return GateContext(op=op, args=args, target=None, app=app, window=None, allowed_apps=allowed_apps)
-    window = observation.window_for(target.target) if target is not None else observation.window
+    # DECISIONS.md #75a: a menu command acts on the app's key window, so its window is the observed primary window
+    window = observation.window_for(target.target) if target is not None and not target.target.menu_path \
+        else observation.window
     focused_secure = any(t.focused is True and t.is_secure for t in observation.targets)
     return GateContext(op=op, args=args, target=target, app=observation.app, window=window, allowed_apps=allowed_apps,
                        focused_secure=focused_secure)

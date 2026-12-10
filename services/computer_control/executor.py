@@ -237,12 +237,16 @@ def execute_action(request: ActionRequest, *, utterance: str, allowed_apps: Froz
 
         _check(obs.settle.status is SettleStatus.SETTLED and obs.complete, ActionStatus.BLOCKED,
                "OBSERVATION_UNRELIABLE")
-        if request.op is Op.CLICK_ELEMENT:                   # DECISIONS.md #68: only in the app that is in front
+        # DECISIONS.md #68 (#75a: menu commands too): only in the app that is in front
+        if request.op in (Op.CLICK_ELEMENT, Op.MENU_ITEM_SELECT):
             _check(frontmost.app is not None and frontmost.app.bundle_id == obs.app.bundle_id
                    and frontmost.app.pid == obs.app.pid, ActionStatus.BLOCKED, "TARGET_APP_NOT_FRONTMOST")
         _check(obs.evie_self is not EvieSelfStatus.UNKNOWN, ActionStatus.BLOCKED, "EVIE_STATUS_UNKNOWN")
         target = request.target.target
-        _check(target.index < len(obs.targets) and obs.targets[target.index] == target, ActionStatus.STALE,
+        is_menu = bool(target.menu_path)                     # DECISIONS.md #75a: an item of the app's menu bar
+        _check(not is_menu or request.op is Op.MENU_ITEM_SELECT, ActionStatus.BLOCKED, "MENU_ITEM_NEEDS_MENU_OP")
+        listed = obs.menu_targets if is_menu else obs.targets
+        _check(target.index < len(listed) and listed[target.index] == target, ActionStatus.STALE,
                "TARGET_NOT_IN_LATEST_OBSERVATION")
         evidence.update(target_role=target.role, target_subrole=target.subrole,
                         target_label=target.label if target.role != "AXTextArea" else None)
@@ -288,6 +292,19 @@ def execute_action(request: ActionRequest, *, utterance: str, allowed_apps: Froz
             except TextSpanError:
                 raise _Outcome(ActionStatus.BLOCKED, "TEXT_SPAN_OUTSIDE_UTTERANCE")
             _check(len(text) > 0, ActionStatus.BLOCKED, "EMPTY_TEXT")
+
+        if is_menu:                                          # #75a: the item's own element; no window context
+            element = handles.menu_targets[target.index]
+            err, live = backend.revalidate(element)
+            _check(err != AX_INVALID_ELEMENT, ActionStatus.STALE, "ELEMENT_GONE")
+            _check(err == 0, ActionStatus.STALE, f"REVALIDATE_ERROR:{err}")
+            _check(live.get("enabled") is not False, ActionStatus.BLOCKED, "CONTROL_DISABLED")
+            observed = {"role": target.role, "subrole": target.subrole, "label": target.label,
+                        "identifier": target.identifier, "enabled": target.enabled}
+            _check(live == observed, ActionStatus.STALE, "MENU_ITEM_CHANGED")
+            evidence["menu_depth"] = len(target.menu_path)
+            return _run(_menu_item_select, request, element, None, handles, None, backend, evidence, base, reobserve,
+                        cache, clock, sleep, now)
 
         # --- live re-validation of the exact observed element and its window ---
         element = handles.targets[target.index]

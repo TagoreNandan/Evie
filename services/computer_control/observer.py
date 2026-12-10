@@ -20,7 +20,7 @@ import hashlib
 import json
 import time
 import uuid
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Literal, Optional, Protocol, Sequence, Tuple
 
@@ -115,6 +115,19 @@ class ObserverLimits:
 
 
 DEFAULT_LIMITS = ObserverLimits()
+
+
+@dataclass(frozen=True)
+class MenuLimits:
+    """DECISIONS.md #75a, frozen from the measurement (9 apps x 5 reads, front and background, 10 Dec): the largest
+    menu had < 60 items, Safari 411 in all, front medians 29-100 ms and p95 <= 258 ms (one 701 ms outlier)."""
+    per_menu: int = 60
+    total: int = 500
+    time_budget_s: float = 0.6
+    max_depth: int = 3
+
+
+DEFAULT_MENU_LIMITS = MenuLimits()
 
 
 class AXBackend(Protocol):
@@ -668,10 +681,64 @@ class ObservationHandles:
     app: Any = None
     windows: List[Any] = field(default_factory=list)
     targets: List[Any] = field(default_factory=list)
+    menu_targets: List[Any] = field(default_factory=list)      # DECISIONS.md #75a: aligned with .menu_targets
 
     @property
     def main_window(self) -> Optional[Any]:
         return self.windows[0] if self.windows else None
+
+
+_MODIFIERS = {0: "⌘", 1: "⇧⌘", 2: "⌥⌘", 3: "⌥⇧⌘", 4: "⌃⌘", 5: "⌃⇧⌘", 6: "⌃⌥⌘", 8: ""}
+
+
+def read_menu_bar(backend: AXBackend, app_element: Any, limits: MenuLimits = DEFAULT_MENU_LIMITS,
+                  clock: Callable[[], float] = time.monotonic) -> Tuple[List[Dict[str, Any]], bool]:
+    """DECISIONS.md #75a: the app's menu bar, read only (no menu is opened, nothing is pressed). The first bar item (the
+    Apple menu: system-wide items) is skipped; untitled items (separators) are dropped. ([item], truncated)."""
+    deadline = clock() + limits.time_budget_s
+    errors: Counter = Counter()
+    reader = _Reader(backend, errors)
+    err, bar = backend.copy(app_element, "AXMenuBar")
+    if err != AX_SUCCESS or bar is None:
+        return [], False
+    out: List[Dict[str, Any]] = []
+    truncated = False
+
+    def menu_of(element):
+        e, kids, _ = backend.children(element, limits.per_menu)
+        return next((k for k in kids if backend.copy(k, "AXRole")[1] == "AXMenu"), None) if e == AX_SUCCESS else None
+
+    # Breadth-first: every menu's own items before any submenu, so long submenus (lists of the user's own items) use up
+    # the caps last and never hide a later menu's commands.
+    queue = deque()
+    e, tops, _ = backend.children(bar, 50)
+    for top in (tops if e == AX_SUCCESS else [])[1:]:
+        title = _text(reader.read(top, "AXTitle", None, "AXMenuBarItem"), 64)
+        menu = menu_of(top) if title else None
+        if menu is not None:
+            queue.append((menu, (title,), 1))
+    while queue:
+        menu, trail, depth = queue.popleft()
+        e, kids, total = backend.children(menu, limits.per_menu)
+        if e != AX_SUCCESS:
+            continue
+        truncated = truncated or total > limits.per_menu
+        for kid in kids:
+            if len(out) >= limits.total or clock() > deadline:
+                return out, True
+            err, ident = read_identity(backend, kid)
+            title = ident.get("label") if err == AX_SUCCESS else None
+            if not title:
+                continue
+            _, names = backend.attribute_names(kid)
+            char = _text(reader.read(kid, "AXMenuItemCmdChar", set(names), "AXMenuItem"), 4)
+            mods = reader.read(kid, "AXMenuItemCmdModifiers", set(names), "AXMenuItem")
+            out.append({"element": kid, "path": trail + (title,), "ident": ident,
+                        "shortcut": f"{_MODIFIERS.get(mods, '')}{char}" if char else None})
+            sub = menu_of(kid) if depth < limits.max_depth else None
+            if sub is not None:
+                queue.append((sub, trail + (title,), depth + 1))
+    return out, truncated
 
 
 def observe_app(backend: AXBackend, app_element: Any, app: AppIdentity, **kwargs) -> Observation:
@@ -688,7 +755,8 @@ def observe_app_with_handles(backend: AXBackend, app_element: Any, app: AppIdent
                               policy: GatePolicy = DEFAULT_POLICY, limits: ObserverLimits = DEFAULT_LIMITS, settle: bool = True,
                               clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
                               now: Callable[[], float] = time.time,
-                              obs_id: Optional[str] = None) -> Tuple[Observation, ObservationHandles]:
+                              obs_id: Optional[str] = None, include_menus: bool = False,
+                              menu_limits: MenuLimits = DEFAULT_MENU_LIMITS) -> Tuple[Observation, ObservationHandles]:
     print("3 OBSERVE", flush=True)
     obs_id = obs_id or f"obs-{uuid.uuid4().hex[:16]}"
     started = clock()
@@ -761,6 +829,12 @@ def observe_app_with_handles(backend: AXBackend, app_element: Any, app: AppIdent
         excluded_nodes=sum(result.excluded.values()), secure_nodes=result.secure,
         ax_errors=sum(result.errors.values()), windows=len(window_keys), targets=len(targets),
         targets_truncated=truncated, large_collections=result.large_collections)
+    menu_items, menu_truncated = read_menu_bar(backend, app_element, menu_limits, clock) if include_menus else ([], False)
+    menu_targets = tuple(ObservedTarget(
+        index=k, obs_id=obs_id, role=m["ident"].get("role") or "AXMenuItem", subrole=m["ident"].get("subrole"),
+        label=m["ident"].get("label"), identifier=m["ident"].get("identifier"), enabled=m["ident"].get("enabled"),
+        actions=("AXPress",), menu_path=tuple(x[:64] for x in m["path"][:4]), shortcut=m["shortcut"])
+        for k, m in enumerate(menu_items))
     observation = Observation(
         obs_id=obs_id, taken_at=now(), app=app, window=primary, windows=window_keys, **front,
         targets=targets, running_apps=running, installed_apps=installed,
@@ -768,10 +842,12 @@ def observe_app_with_handles(backend: AXBackend, app_element: Any, app: AppIdent
         settle=settle_info, counts=counts, excluded=dict(result.excluded),
         # The app-level AXMenuBar is never walked (roots are windows), so the menu bar is always pruned;
         # excluded['menu'] counts menus met under windows.
-        ax_errors=ax_errors, caps_hit=tuple(sorted(result.caps)), menu_bar_pruned=True, evie_self=evie,
+        ax_errors=ax_errors, caps_hit=tuple(sorted(result.caps)), menu_bar_pruned=not include_menus, evie_self=evie,
+        menu_targets=menu_targets, menu_truncated=menu_truncated,
         web_area_present=result.web, duration_ms=round((clock() - started) * 1000, 1),
         fingerprint=_fingerprint(targets, window_keys))
     print(f"3 OBSERVED targets={len(targets)}", flush=True)
     handles = ObservationHandles(app=app_element, windows=[w.element for w in windows],
-                                 targets=[n["element"] for n in chosen])
+                                 targets=[n["element"] for n in chosen],
+                                 menu_targets=[m["element"] for m in menu_items])
     return observation, handles

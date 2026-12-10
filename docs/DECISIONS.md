@@ -1604,7 +1604,7 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   changed. Suite 2861.
 - **Status:** IMPLEMENTED and TESTED; not run live.
 
-### 75a. PROPOSED (not implemented; owner to approve): read the menu bar; menu titles through the gate
+### 75a. Read the menu bar (opt-in); menu titles through the gate
 
 - **Goal:** the menu bar becomes part of what Evie can see and the gate can judge, **without changing what any phrase
   does today**. Matching phrases to menu items is #75b; #75a is the read, the target type, the executor path and the
@@ -1654,4 +1654,33 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   ~600 ms median in the front app, #75b reads menus only when the fast path finds no window match.
 - **Not in #75a:** any phrase → menu matching (#75b), tier 3 (#75c), opening menus visually, the Apple menu, the
   status-bar menu extras (right side), System Settings pane names (P13, separate).
-- **Status:** PROPOSED. No code until the owner approves.
+- **Owner ruling (10 Dec): approved as proposed;** measure first, then freeze the caps.
+- **Measurement 1** (`menu_dump.py --measure 5`, the tool's light read, 9 apps × 5 reads, background and front): front
+  medians 29-100 ms, p95 89-258 ms (one 701 ms outlier, Messages); background up to 374 ms median (Safari). The largest
+  menu < 60 items; Safari 411 items. **Disabled in the background, enabled in front: 25-65 % of items** (Settings 25 %,
+  Mail 36 %, Safari 45 %, Calendar 46 %, Finder 49 %, Notes 58 %, Preview 62 %, TextEdit 65 %, Messages 65 %): enabled
+  states are only meaningful in a front read (Evie acts only on the front app, #68).
+- **Measurement 2** (the implemented `observer.read_menu_bar`, which also reads each item's identity for the executor's
+  re-check; 45 front + 45 background reads): **front median 141 ms, p95 288 ms, max 383 ms**; background median 216,
+  p95 933, max 1,195 ms.
+- **Caps frozen:** 60 items per menu, **500 total** (proposed 400: Safari's 411 would have been cut), **600 ms**
+  (front max 383 ms). **Breadth-first** read (found live: depth-first let Safari's History/Bookmarks submenus use up the
+  caps before its Window menu; breadth-first reads every menu's own items before any submenu; Safari front: 500 items,
+  all 9 menus, 263-479 ms, truncated in its submenus only).
+- **Implemented:** `models.ObservedTarget.menu_path` / `shortcut`; `Observation.menu_targets` / `menu_truncated` (own
+  0..m-1 indexes, validated); `observer.MenuLimits`, `read_menu_bar`, `observe_app_with_handles(include_menus=False)`,
+  `ObservationHandles.menu_targets`; `macos_ax.observe_request(include_menus=False)` (the runtime never sets it);
+  executor: a menu item is pressed (`AXPress`) on its own element only when its app is in front, is in the latest menu
+  read, is enabled now and its identity is unchanged (`CONTROL_DISABLED`, `MENU_ITEM_CHANGED`), no window checks; gate:
+  `CONFIRMABLE_OPS` + `MENU_ITEM_SELECT`, `CONFIRM_LEXICON` + clear history / empty caches → `CLEAR`, revert →
+  `REVERT`; `context_for` gives a menu target the observed primary window.
+- **Deviation from the proposal (stated):** the `PendingClick` replay of a confirmed menu item is **not built**: nothing
+  produces a menu-item decision until #75b, so it moves to #75b with its test.
+- **Tests:** `tests/test_menu_bar_read.py` (33; 25 failed on the previous code; 8 click-gate guards passed). Suite 2894.
+- **Live read check (tool, not runtime):** `observe_request(include_menus=True)`: Finder 249 items, Mail 418 → capped,
+  TextEdit 232, Safari 500 (truncated in submenus), with shortcuts on 60-97 items.
+- **v3 offline (`score_v3.py`, menus read as data): 20/124** (19 after #77; +1 because Messages was running for row
+  111). Menu vocabulary: **76/81** expected menu paths present (missing: 4 toggles shown in their other state, rows 32,
+  33, 34, 85; Notes Edit › Delete with nothing selected, row 64). Finder's window read hit its time cap in this run
+  (menus off too: a fixture state, not #75a).
+- **Status:** IMPLEMENTED and TESTED; the read is opt-in and unused by the runtime, so no live behaviour changed.
