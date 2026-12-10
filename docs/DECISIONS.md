@@ -989,3 +989,36 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
     26 targets, 0 caps, 762 ms. So the 150 come from another Mail window (most likely the viewer, its message
     list being downloaded). Why the same command saw 150 then 26 within 1.5 s is unproven (window count is not
     logged).
+
+### 57. Observe only the focused window; windows= and caps= on every observation; CONFIRM_ANSWER codes
+
+- **Cause:** #56's findings from the live #55 re-run in Mail (rows 1376-1378): the observer walked every Mail
+  window, so the viewer behind the compose window filled the 150-target cap and used up the 4 s settle and walk
+  budgets; the confirmed "yes" then failed `OBSERVATION_NOT_SETTLED`. `1 COMMAND_RECEIVED` could not show that the
+  "yes" had been accepted.
+- **Owner ruling, implemented:**
+  1. **One root window** (`observer.discover_windows`): `AXFocusedWindow`, else `AXMainWindow`, else the first
+     `AXWindows` entry (`AXWindows` is read only when both are missing). Background windows of the same app are
+     never walked, so a command can no longer reach a control in a window the user is not in. If the focused window
+     is Evie's own, it is excluded and nothing else is walked instead. The settle check (`skeleton`) uses the same
+     window. Matches CLAUDE.md ("the frontmost app's focused window + menu bar"). `ObserverLimits.max_windows` is
+     now unused. The gate's `NOT_MAIN_WINDOW` rule and the executor's `NOT_MAIN_WINDOW_LIVE` check stay.
+  2. **`OBSERVE_TIMING`** gains `windows=N caps=<codes>` (`caps=-` when none; e.g. `caps=nodes,time`).
+  3. **`1 CONFIRM_ANSWER yes|no|repeat|expired|dropped|refused`** for every utterance that meets a pending question
+     (`refused` = a yes from the browser, CONFIRM_REQUIRES_PUSH_TO_TALK). Codes only, never the words.
+- **Expectation changes (multi-window tests, recorded here):**
+  - `test_computer_control_observer.py`: `test_duplicate_roots_are_removed` becomes
+    `test_only_the_focused_window_is_a_root` (1 window, `AXWindows` not read; was 2 windows, targets A and B);
+    `test_evie_window_is_excluded` expects no targets (was the other window's "OK");
+    `test_gate_uses_the_targets_own_window` now asserts the other window is not observed (the gate's
+    `NOT_MAIN_WINDOW` rule stays tested in `test_computer_control_gate.py`);
+    `test_multiple_windows_retain_deterministic_window_ordering` expects only the focused window's target (was both).
+  - `test_computer_control_executor.py`: the two focus tests use an unfocused text area in window 0 (they used a
+    background window 1, no longer observed); `test_wrong_window_live` takes the second window from `AXWindows`
+    (was `handles.windows[1]`), and still expects `NOT_MAIN_WINDOW_LIVE`.
+  - `test_computer_control_press_key.py`: `test_ambiguous_text_area_is_blocked` becomes
+    `test_a_background_windows_text_area_is_not_a_second_candidate`: a second document window no longer makes the
+    focused text area ambiguous; the key goes to the focused window (was BLOCKED).
+  - `test_settle_and_reask.py`: the `OBSERVE_TIMING` pattern includes `windows=` and `caps=`.
+- **Tests:** `tests/test_focused_window_only.py` (21; 19 fail on the previous code). Suite 2589 passed (was 2568).
+- **Status:** IMPLEMENTED and TESTED; not run live.

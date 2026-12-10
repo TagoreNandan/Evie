@@ -7,7 +7,8 @@ The protocol exposes READS only (attribute values, bounded child slices, attribu
 settability) - there is no way to perform an action through it.
 
 Evidence-based rules (EVIDENCE.md Section 4):
-- roots are AXFocusedWindow, AXMainWindow and AXWindows (de-duplicated), never the app root alone;
+- the root is ONE window (DECISIONS.md #57): AXFocusedWindow, else AXMainWindow, else the first AXWindows entry;
+  never the app root, never background windows;
 - depth 60, 3,000 nodes, 1 s messaging timeout, a walk time budget, bounded child slices;
 - any cap hit is recorded and makes the observation incomplete (the session then refuses to act);
 - menus are pruned by default (recorded), secure fields are never read or descended into,
@@ -216,18 +217,19 @@ class _Window:
 
 def discover_windows(backend: AXBackend, app_element: Any, pid: int, limits: ObserverLimits, errors: Counter,
                      policy: GatePolicy) -> List[_Window]:
-    """Roots from AXFocusedWindow, AXMainWindow and AXWindows, de-duplicated, focused first."""
+    """The one window the user is in (DECISIONS.md #57): AXFocusedWindow, else AXMainWindow, else the first
+    AXWindows entry. Background windows are never walked (a downloading Mail viewer behind the compose window made
+    every observation hit the 150-target and 4 s caps)."""
     reader = _Reader(backend, errors)
     focused = reader.read(app_element, "AXFocusedWindow", None, "AXApplication")
     main = reader.read(app_element, "AXMainWindow", None, "AXApplication")
-    listed = reader.read(app_element, "AXWindows", None, "AXApplication") or []
-    seen = _Seen(backend)
-    ordered = []
-    for element in [focused, main, *list(listed)[:limits.max_windows]]:
-        if element is not None and seen.add(element):
-            ordered.append(element)
+    root = focused if focused is not None else main
+    if root is None:
+        listed = list(reader.read(app_element, "AXWindows", None, "AXApplication") or [])
+        root = listed[0] if listed else None
+    ordered = [root] if root is not None else []
     windows = []
-    for element in ordered[:limits.max_windows]:
+    for element in ordered:
         err_n, names = backend.attribute_names(element)
         supported = set(names) if err_n == AX_SUCCESS else None
         role = _text(reader.read(element, "AXRole", supported, None), 64)

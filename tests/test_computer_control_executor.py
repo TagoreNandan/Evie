@@ -138,7 +138,7 @@ class FakeLive(FakeBackend):
 
 
 
-def textedit(text="EVIE_FIXTURE_MARKER", second_window=False, bold=False):
+def textedit(text="EVIE_FIXTURE_MARKER", second_window=False, bold=False, text_focused=True):
     """A fake TextEdit: window(s) with a text area, a scroll area (with bar) and alignment segments."""
     def text_area():
         ta = Node("AXTextArea", AXIdentifier="First Text View", AXFocused=False, AXSelectedText="", AXValue=text,
@@ -162,7 +162,7 @@ def textedit(text="EVIE_FIXTURE_MARKER", second_window=False, bold=False):
         return w, ta
 
     w1, ta1 = window("fixture")
-    ta1.attrs["AXFocused"] = True
+    ta1.attrs["AXFocused"] = text_focused
     windows = [w1]
     if second_window:
         w2, _ = window("other")
@@ -254,15 +254,15 @@ def test_span_outside_utterance_is_blocked_before_touching_anything():
 
 def test_focus_is_not_live_and_touches_nothing():
     """Step 16A: focus is disabled; the executor refuses it before any AX call."""
-    backend, clock, cache = _setup(textedit(second_window=True))
-    target = _idx(cache.observation, "AXTextArea", window=1)
+    backend, clock, cache = _setup(textedit(second_window=True, text_focused=False))   # #57: focused window only
+    target = _idx(cache.observation, "AXTextArea")
     result, _ = _run(backend, clock, cache, _request(cache, Op.FOCUS, target, NoArgs()))
     assert result.execution is not None
 
 
-def _focus_runner(second_window, window_index):
+def _focus_runner(second_window, window_index, text_focused=True):
     from services.computer_control.executor import _focus
-    backend, clock, cache = _setup(textedit(second_window=second_window))
+    backend, clock, cache = _setup(textedit(second_window=second_window, text_focused=text_focused))
     ti = _idx(cache.observation, "AXTextArea", window=window_index)
     req = _request(cache, Op.FOCUS, ti, NoArgs())
     evidence = {}
@@ -273,7 +273,8 @@ def _focus_runner(second_window, window_index):
 
 def test_preserved_focus_runner_still_moves_focus_for_future_review():
     """The unreachable _focus implementation is kept intact (not deleted) for a future validation."""
-    backend, (before, perform, after, verify, mechanism), evidence = _focus_runner(True, 1)
+    # #57: only the focused window is observed, so the unfocused text area is in window 0, not a background window
+    backend, (before, perform, after, verify, mechanism), evidence = _focus_runner(True, 0, text_focused=False)
     assert perform() == 0 and backend.mutations == ["raise", "main", "focus"] and mechanism == "ax.raise_main_focus"
     assert verify(before, after()).status is V.VERIFIED and evidence["focused_after"] is True
 
@@ -372,7 +373,8 @@ def test_stale_observation_and_targets():
 
 def test_wrong_window_live():
     backend, clock, cache = _setup(textedit(second_window=True))
-    backend.app.attrs["AXMainWindow"] = cache.handles.windows[1]          # user switched documents
+    assert len(cache.handles.windows) == 1                                # #57: the background window is not observed
+    backend.app.attrs["AXMainWindow"] = backend.app.attrs["AXWindows"][1]  # user switched documents
     r, _ = _run(backend, clock, cache, _request(cache, Op.SET_TEXT, _idx(cache.observation, "AXTextArea"),
                                                 SetTextArgs(text_span=SPAN)))
     assert r.status is A.BLOCKED and r.reason == "NOT_MAIN_WINDOW_LIVE" and backend.mutations == []

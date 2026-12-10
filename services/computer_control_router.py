@@ -351,6 +351,11 @@ def confirmation_answer(said: str, leading: bool) -> Optional[str]:
     return None
 
 
+def _confirm_answer(code: str) -> None:
+    """DECISIONS.md #57: how an utterance answered a pending question, as a code (never the words)."""
+    print(f"1 CONFIRM_ANSWER {code}", flush=True)
+
+
 @dataclass(frozen=True)
 class PendingClick:
     """A click Evie proposed ("Did you mean four?", #50) or a MEDIUM action it asked about ("Do you want me to click
@@ -497,17 +502,23 @@ class ComputerControlRuntime:
         if answer is None:
             if pending.risk_confirm and self.clock.now() <= pending.expires_at:
                 self.pending = pending                         # #55: re-ask; the question and its window stay open
+                _confirm_answer("repeat")
                 debug_transcripts.record("confirmation", outcome="CONFIRMATION_REPEAT")
                 return {"status": "CONFIRMATION_REPEAT", "stop_reason": "CONFIRMATION_REPEAT"}
+            _confirm_answer("dropped")
             debug_transcripts.record("confirmation", outcome="DROPPED_BY_OTHER_COMMAND")
             return None
         if self.clock.now() > pending.expires_at:
+            _confirm_answer("expired")
             outcome = {"status": "CONFIRMATION_EXPIRED", "stop_reason": "CONFIRMATION_EXPIRED"}
         elif answer == "no":
+            _confirm_answer("no")
             outcome = {"status": "CONFIRMATION_DECLINED", "stop_reason": "CONFIRMATION_DECLINED"}
         elif source != "ptt":
+            _confirm_answer("refused")
             outcome = {"status": "CONFIRMATION_REFUSED", "stop_reason": "CONFIRM_REQUIRES_PUSH_TO_TALK"}
         else:
+            _confirm_answer("yes")
             outcome = self._run_confirmed(pending)
         debug_transcripts.record("confirmation", outcome=outcome.get("stop_reason") or outcome.get("status"))
         return outcome
@@ -663,7 +674,8 @@ class ComputerControlRuntime:
             settled = obs.settle.status.value == "settled"
             print(f"3 OBSERVE_TIMING elapsed_ms={ms} settled={'yes' if settled else 'no'} "
                   f"settle={obs.settle.status.value} settle_ms={obs.settle.elapsed_ms} targets={len(obs.targets)} "
-                  f"app={obs.app.bundle_id}", flush=True)
+                  f"app={obs.app.bundle_id} windows={len(obs.windows)} "                 # #57
+                  f"caps={','.join(obs.caps_hit) if obs.caps_hit else '-'}", flush=True)
         return result
 
     def _act(self, request, utterance, allowed_apps):

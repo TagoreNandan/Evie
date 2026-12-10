@@ -103,7 +103,7 @@ def test_every_observation_logs_elapsed_ms_and_settled(tmp_path, capsys):
     assert len(lines) == run.world.n >= 2
     for line in lines:
         assert re.fullmatch(r"3 OBSERVE_TIMING elapsed_ms=\d+ settled=yes settle=settled settle_ms=\d+ targets=\d+ "
-                            r"app=[A-Za-z0-9.-]+", line), line
+                            r"app=[A-Za-z0-9.-]+ windows=\d+ caps=(-|[a-z,]+)", line), line   # #57: windows, caps
 
 
 def test_a_failed_observation_logs_its_code(tmp_path, capsys):

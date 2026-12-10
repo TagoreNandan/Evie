@@ -187,10 +187,14 @@ def test_unfocused_text_area_is_blocked_live():
     assert r.reason == "TEXT_AREA_NOT_FOCUSED_LIVE" and backend.posted == []
 
 
-def test_ambiguous_text_area_is_blocked():
+def test_a_background_windows_text_area_is_not_a_second_candidate():
+    """#57 (was test_ambiguous_text_area_is_blocked): only the focused window is observed, so a second document
+    window no longer makes the focused text area ambiguous; the key goes to the focused window's text area."""
     backend, clock, cache = _setup(textedit(second_window=True))
+    assert len(cache.observation.windows) == 1
+    assert [t.window_index for t in cache.observation.targets if t.role == "AXTextArea"] == [0]
     r, _ = _press(backend, clock, cache, "RIGHT_ARROW")
-    assert r.status is A.BLOCKED and backend.posted == []
+    assert r.status is A.SUCCESS and len(backend.posted) == 1
 
 
 def test_stale_observation_and_stale_target_are_blocked():

@@ -131,11 +131,13 @@ def test_axwindows_fallback_and_windows_are_roots_not_the_app():
     assert ("AXApplication", "AXChildren") not in backend.reads
 
 
-def test_duplicate_roots_are_removed():
+def test_only_the_focused_window_is_a_root():
+    """#57 (was test_duplicate_roots_are_removed): background windows are never walked."""
     w1, w2 = _window(BUTTON("A"), title="One"), _window(BUTTON("B"), title="Two")
-    obs, _ = _observe(_app(focused=w1, main=w1, windows=[w1, w2, w1]))
-    assert len(obs.windows) == 2 and [t.label for t in obs.targets] == ["A", "B"]
-    assert [t.window_index for t in obs.targets] == [0, 1]
+    obs, backend = _observe(_app(focused=w1, main=w2, windows=[w2, w1]))
+    assert len(obs.windows) == 1 and [t.label for t in obs.targets] == ["A"]
+    assert [t.window_index for t in obs.targets] == [0] and obs.window.is_focused
+    assert ("AXApplication", "AXWindows") not in backend.reads
 
 
 def test_window_identity_uses_hashes_not_titles_or_paths():
@@ -247,7 +249,8 @@ def test_evie_window_is_excluded():
     evie = _window(BUTTON("Confirm"), title=EVIE_UI_TITLE)
     other = _window(BUTTON("OK"), title="Docs")
     obs, _ = _observe(_app(focused=evie, windows=[evie, other]))
-    assert obs.evie_self is EvieSelfStatus.EXCLUDED and [t.label for t in obs.targets] == ["OK"]
+    # #57: Evie's focused window is the root and is excluded; no other window is walked instead (was ["OK"])
+    assert obs.evie_self is EvieSelfStatus.EXCLUDED and [t.label for t in obs.targets] == []
     assert obs.window is None          # the focused window was Evie's: no primary window is claimed
     assert obs.excluded["evie_self_window"] == 1
 
@@ -321,10 +324,11 @@ def test_gate_uses_the_targets_own_window():
     other = _window(Node("AXGroup", children=[Node("AXCheckBox", subrole="AXSegment", AXDescription="align center",
                                                    actions=["AXPress"])]), title="Other")
     obs, _ = _observe(_app(focused=main, main=main, windows=[main, other]))
-    in_other = [t for t in obs.targets if t.window_index == 1][0]
-    resolved = ResolvedTarget(target=in_other, method=ResolutionMethod.ORDINAL, obs_id=obs.obs_id)
+    # #57: the other window is no longer observed; the gate's own NOT_MAIN_WINDOW rule stays (test_computer_control_gate)
+    assert {t.window_index for t in obs.targets} == {0} and len(obs.windows) == 1
+    resolved = ResolvedTarget(target=obs.targets[0], method=ResolutionMethod.ORDINAL, obs_id=obs.obs_id)
     d = evaluate(context_for(Op.PRESS, NoArgs(), resolved, obs, frozenset({TEXTEDIT.bundle_id})))
-    assert d.reason == "NOT_MAIN_WINDOW"
+    assert d.reason != "NOT_MAIN_WINDOW"
 
 
 # --- settle ---
@@ -513,10 +517,9 @@ def test_multiple_windows_retain_deterministic_window_ordering():
     win1 = _window(win1_btn, title="Win1")
     app = _app(focused=win0, windows=[win0, win1])
     obs, _ = O.observe_app_with_handles(FakeBackend(), app, TEXTEDIT, settle=False)
-    assert len(obs.windows) == 2
-    assert len(obs.targets) == 2
-    assert obs.targets[0].label == "Win0_Low" and obs.targets[0].window_index == 0
-    assert obs.targets[1].label == "Win1_High" and obs.targets[1].window_index == 1
+    # #57: only the focused window (was: both windows, focused first)
+    assert len(obs.windows) == 1
+    assert [(t.label, t.window_index) for t in obs.targets] == [("Win0_Low", 0)]
 
 
 def test_parent_child_relationships_and_node_ids_intact():
