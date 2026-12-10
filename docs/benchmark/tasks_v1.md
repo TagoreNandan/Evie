@@ -139,7 +139,8 @@ re-check it, and record the change here before freezing. Never change a phrase a
   "tab overflow") gives `CONTROL_NOT_FOUND`. So whisper heard the target words differently on the session's first
   utterance. Whisper runs with `no_context=True` and a fixed prompt, so earlier utterances cannot bias later ones; the
   first-utterance pattern is unexplained (candidates: microphone level settling after the session opens the mic, or
-  delivery). Not proven without a transcript (an owner-approved `EVIE_DEBUG_TRANSCRIPTS=1` session outside the
+  delivery). **Run 3 (#67): the microphone theory is unsupported:** `STT_LEVEL n=1` was -35.2 dBFS, within the run's
+  range (-39.5 to -25.8, mean -32.7, 42 utterances), and task 4 passed on its first attempt. Not proven without a transcript (an owner-approved `EVIE_DEBUG_TRANSCRIPTS=1` session outside the
   benchmark) or a per-utterance input-level code.
 - **Task 5: whisper dropped "click" in both runs** (`PARSED RELOAD`, `BROWSER_NOT_ENABLED`). Proposed, not adopted (it
   would change a phrase after run 1, which this file forbids without an owner ruling): "press reload this page", which
@@ -199,3 +200,12 @@ by hand: F2, F5, F6, F7's toolbar, F9, and the Music track.
 | F9 | A native macOS password field: Notes → select note F5 → Lock Note, so the "set password" dialog is showing | 20b |
 | — | A local track in Music (any) | 11 |
 | — | Messages not running; Notes not running at the start of task 1 | 1, 19 |
+
+## Notes for a v2 task list (from run 3, not applied to v1)
+
+- **Task 8's near miss is too fragile:** "list views" differs from the label by one trailing "s", which whisper drops,
+  so the click goes through at tier 1 with no question (run 3 row 1518). Task 9 likewise (row 1521, "gallery view").
+  Prefer a near miss that differs by a word whisper keeps.
+- **Task 5:** "press reload this page" (proposed after run 2).
+- **"close <app> window"** is read as an app name by the close grammar (`UNKNOWN_APP`); "quit"/"close" with a
+  misheard app name ("Male", "Mails", "email") also gives `UNKNOWN_APP` (run 3 rows 1504-1511).

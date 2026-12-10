@@ -1286,3 +1286,5 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   per session, a failed decode still logged, no words). The file does not import on the previous code. Suite 2739
   passed (was 2730).
 - **Status:** IMPLEMENTED and TESTED; not run live.
+- **Run 3 finding (10 Dec, `~/evie_bench_run3.txt`):** 42 `STT_LEVEL` lines; `n=1` = -35.2 dBFS, range -39.5 to
+  -25.8 (mean -32.7). The first utterance is not quieter: the microphone-warm-up theory for task 4 is unsupported.
