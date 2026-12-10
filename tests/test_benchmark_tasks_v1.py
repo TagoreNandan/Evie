@@ -84,3 +84,18 @@ def test_the_checker_decides_as_if_the_checked_app_were_in_front():
     out = check_phrase.check("com.apple.TextEdit", "click OK", lambda **kw: Result(obs))
     assert out[2] == "gate=ALLOW:LOW:LOW_ALLOWED"
     assert out[0].startswith("app=com.apple.TextEdit targets=2 windows=") and "evie_window_excluded=0" in out[0]
+
+
+@pytest.mark.parametrize("caps", [("time",), ("nodes", "time")])
+def test_an_incomplete_read_is_reported_degraded_with_no_decision(caps):
+    """A read that hit a cap is degraded: Evie refuses to act (OBSERVATION_DEGRADED), so no decision is shown."""
+    obs = observation((TEXT_AREA, PLAIN_BUTTON), caps_hit=caps)
+    out = check_phrase.check("com.apple.TextEdit", "click OK", lambda **kw: Result(obs))
+    assert out[0].endswith(f" caps={','.join(caps)}")
+    assert out[1].startswith(f"DEGRADED caps={','.join(caps)}") and len(out) == 2
+    assert not any(l.startswith(("decision=", "gate=")) for l in out)
+
+
+def test_a_complete_read_prints_caps_none_and_its_decision():
+    out = run("click OK", (TEXT_AREA, PLAIN_BUTTON))
+    assert out[0].endswith(" caps=-") and out[1].startswith("decision=ACTION")

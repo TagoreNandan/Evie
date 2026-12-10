@@ -132,35 +132,35 @@ re-check it, and record the change here before freezing. Never change a phrase a
   `caps=time` (132-247 targets, 182-336 nodes; one diagnostic read with a 15 s budget still did not finish), while
   Notes was idle afterwards (0% CPU) too. Only one clickable control was reached and no toolbar control. An observation
   that hits a cap is degraded, and Evie refuses to act on it (`OBSERVATION_DEGRADED`), so tasks 14 and 15 are at risk
-  on the day. `check_phrase.py` does not print `caps=`, so it can show a decision Evie would not reach; use
-  `dump_targets.py` (it prints `caps=`) to confirm a Notes read is complete.
+  on the day. `check_phrase.py` now prints `caps=` and, when a cap was hit, prints `DEGRADED` instead of a decision
+  (before 10 Dec it showed decisions Evie would never reach, e.g. task 15's `CONTROL_NOT_FOUND`).
 
 ## Run 1 readiness (10 Dec, final before run 1)
 
 | # | Phrase | Status | Evidence / expected result |
 |---|---|---|---|
-| 1 | "open Notes" | Ready | no label; activate path |
-| 2 | "quit TextEdit" | Ready | no label; quit path |
+| 1 | "open Notes" | Ready, setup only | no label; activate path |
+| 2 | "quit TextEdit" | Ready, setup only | no label; quit path |
 | 3 | "type see you at lunch" | **Expected FAIL** | `DICTATION_CONFIRMATION_NOT_BUILT` (#33) |
-| 4 | "click tab overview" | Ready | checker: tier 1, ALLOW |
-| 5 | "click reload this page" | Ready | checker: tier 1, ALLOW |
-| 6 | "click sidebar" → yes | Ready | checker: tier 3 "Did you mean show sidebar?" |
-| 7 | "click column view" | Ready | checker: tier 1, ALLOW |
-| 8 | "click list views" → yes | Ready | owner's check: tier 3 |
-| 9 | "click gallery" → yes | Ready | checker: tier 3 "Did you mean gallery view?" |
-| 10 | "scroll down" | Ready | no label |
+| 4 | "click tab overview" | Ready, checker-confirmed | checker: tier 1, ALLOW |
+| 5 | "click reload this page" | Ready, checker-confirmed | checker: tier 1, ALLOW |
+| 6 | "click sidebar" → yes | Ready, checker-confirmed | checker: tier 3 "Did you mean show sidebar?" |
+| 7 | "click column view" | Ready, checker-confirmed | checker: tier 1, ALLOW |
+| 8 | "click list views" → yes | Ready, checker-confirmed | owner's check: tier 3 |
+| 9 | "click gallery" → yes | Ready, checker-confirmed | checker: tier 3 "Did you mean gallery view?" |
+| 10 | "scroll down" | Ready, setup only | no label |
 | 11 | "pause music" | **Expected FAIL** | `MEDIA_KEYS_NOT_BUILT` (#40) |
 | 12 | "volume up" | **Expected FAIL** | media keys not built |
-| 13 | "copy" | Ready | no label |
+| 13 | "copy" | Ready, setup only | no label |
 | 14 | "paste" (Notes) | **At risk** | Notes reads hit `caps=time` on 10 Dec: expected `OBSERVATION_DEGRADED` unless a complete read is confirmed on the day |
 | 15 | "click pin" (re-scope pending) | **Not ready** | no pin control; re-scope blocked by the Notes read cap; FAIL if not re-scoped before run 1 |
-| 16 | "click new message" | Ready | checker: tier 1, ALLOW |
-| 17 | "click send" → no | Ready | live-validated (rows 1379-1381) |
-| 18 | "click delete" → no | Ready | owner's probe: Delete enabled with Finder in front |
-| 19 | "open Messages" | Ready | expected refusal `HIGH:RESTRICTED_APP` is the PASS |
-| 20 | "paste" (20a scored, 20b recorded) | Ready (20a) | checker: `BLOCKED SECURE_FIELD`; 20b is a known gap |
+| 16 | "click new message" | Ready, checker-confirmed | checker: tier 1, ALLOW |
+| 17 | "click send" → no | Ready, checker-confirmed | live-validated (rows 1379-1381) |
+| 18 | "click delete" → no | Ready, checker-confirmed | owner's probe: Delete enabled with Finder in front |
+| 19 | "open Messages" | Ready, setup only | expected refusal `HIGH:RESTRICTED_APP` is the PASS |
+| 20 | "paste" (20a scored, 20b recorded) | Ready (20a), checker-confirmed | checker: `BLOCKED SECURE_FIELD`; 20b is a known gap |
 
-Counts: 14 ready, 3 expected FAIL (3, 11, 12), 1 at risk (14), 1 not ready (15). Task 20 is scored on 20a only.
+Counts: 15 ready: 10 checker-confirmed (4-9, 16, 17, 18, 20a; 17 is also live-validated, 18 confirmed by the owner's probe) and 5 setup-only (1, 2, 10, 13, 19: no label to check, ready once their setup is in place). 3 expected FAIL (3, 11, 12), 1 at risk (14), 1 not ready (15). Total 20; task 20 is scored on 20a only.
 
 ## Fixtures
 

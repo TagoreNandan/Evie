@@ -6,7 +6,7 @@ Read-only phrase check for the benchmark task list (docs/benchmark/tasks_v1.md, 
 Observes an app that is already running (never launches, activates, focuses or presses anything) and prints what
 Evie WOULD decide for the phrase: the chooser's decision (tier 1 action, tier 3 proposal "Did you mean X?", a
 question or a refusal) and, for an action, the gate's verdict (ALLOW / ASK "Do you want me to ...?" / BLOCK).
-Prints codes, the op and role; a control's own label only for app-chrome roles (buttons, checkboxes, radio and
+Prints caps= first; a read that hit a cap prints DEGRADED and no decision. Otherwise prints codes, the op and role; a control's own label only for app-chrome roles (buttons, checkboxes, radio and
 pop-up buttons), never text fields, static text or values. Needs the terminal app to have Accessibility.
 """
 import os
@@ -31,8 +31,13 @@ def check(bundle: str, phrase: str, observe: Callable) -> List[str]:
     # The check runs from a terminal, so the terminal is frontmost; during the task the checked app is. Decide as if
     # it were (otherwise every gate answer is OUTSIDE_ALLOWED_APPS). Evie's own window is still excluded (#57).
     obs = obs.model_copy(update={"frontmost": obs.app})
+    caps = ",".join(obs.caps_hit) if obs.caps_hit else "-"
     lines = [f"app={obs.app.bundle_id} targets={len(obs.targets)} windows={len(obs.windows)} "
-             f"evie_window_excluded={obs.excluded.get('evie_self_window', 0)}"]
+             f"evie_window_excluded={obs.excluded.get('evie_self_window', 0)} caps={caps}"]
+    if obs.caps_hit:
+        # An incomplete read (a cap was hit) is degraded: Evie refuses to act on it (OBSERVATION_DEGRADED), so no
+        # chooser decision is reported - it would be one Evie never reaches.
+        return lines + [f"DEGRADED caps={caps} (Evie would refuse: OBSERVATION_DEGRADED; no decision reported)"]
     d = choose(phrase, obs).decision
     if isinstance(d, ValidatedAction):
         t = obs.targets[d.target_index] if d.target_index is not None else None
