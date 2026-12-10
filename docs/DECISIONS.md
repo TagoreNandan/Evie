@@ -1603,3 +1603,55 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
 - **Tests:** `tests/test_compound_precheck.py` (12; 9 failed on the previous code, 3 guards passed). No existing test
   changed. Suite 2861.
 - **Status:** IMPLEMENTED and TESTED; not run live.
+
+### 75a. PROPOSED (not implemented; owner to approve): read the menu bar; menu titles through the gate
+
+- **Goal:** the menu bar becomes part of what Evie can see and the gate can judge, **without changing what any phrase
+  does today**. Matching phrases to menu items is #75b; #75a is the read, the target type, the executor path and the
+  gate. No app-specific code (rule 1); menu titles are screen text, i.e. data (rule 5).
+- **1. Read (observer).** `observer.read_menu_bar(app_element, limits)`: `AXMenuBar` → bar items (skip index 0, the
+  Apple menu: system-wide items such as Log Out / Shut Down are never targets) → `AXMenu` → `AXMenuItem`, depth ≤ 3,
+  no menu is opened or pressed. Per item: title, enabled, shortcut (`AXMenuItemCmdChar` + modifiers), path
+  (`("View", "Show Path Bar")`). Separators and untitled items dropped.
+  - **Caps (generic, no title lists):** ≤ 60 items per menu, ≤ 400 items total, a time budget (proposed 600 ms);
+    hitting one sets `menu_truncated` and the read is still usable (unlike a window read, menus are not needed for
+    safety). Safari's 2,879 ms single read (#75 step 1) comes from History/Bookmarks, which hold the user's own items;
+    the per-menu cap bounds them without naming them.
+  - **Opt-in per observation** (`ObserveRequest.include_menus`, default False): today's runtime never asks for it, so
+    live timings and every existing decision are unchanged until #75b turns it on.
+- **2. Target type (schema, TRD §15).** Menu items go into a separate `Observation.menu_targets` list (not `targets`), so
+  existing exact matching, ambiguity checks, caps and the 150-target window cap are unaffected (e.g. Finder's toolbar
+  "Delete" and the File-menu "Delete" never collide in #75a). New fields on the menu target: `menu_path` (≤ 4 titles),
+  `shortcut` (display only). Role `AXMenuItem`. `label` = the item's own title. Audit `target_summary` records the title
+  as today's safe label plus `label_hash` (#66); runtime logs carry no titles (rule 6).
+- **3. Executor.** `Op.MENU_ITEM_SELECT` (enabled in CC-2, validated) acts with `AXPress` on the menu item's own element
+  from the fresh observation's handles; no keystroke, no coordinates, no menu opened by mouse. The executor re-reads the
+  item's `AXEnabled` and title at act time (same element) and refuses `MENU_ITEM_CHANGED` / `CONTROL_DISABLED` if they
+  differ; secure-field (#61) and frontmost (#68: the app must be in front) checks apply as for a click. Verification:
+  the post-action look (#60); no per-item goal verifier (DONE_UNVERIFIED unless the window changes).
+- **4. Gate (owner's added scope).** Menu titles get the same label rules as clicks, decided in code:
+  - `CONFIRMABLE_OPS` gains `MENU_ITEM_SELECT`, so Delete / Delete Checked / Delete Mailbox… / Delete Tab Group /
+    Move to Trash / Trash / Remove … ask first (`CONFIRM_MEDIUM:DELETE`) instead of today's HIGH refusal.
+  - `CONFIRM_LEXICON` (data) gains "clear history" → `CLEAR`, "revert" → `REVERT`, "empty caches" → `CLEAR`: MEDIUM
+    confirm for both a menu item and a click with that label (Clear History…, Clear History and Keep Website Data…,
+    Revert To, Empty Caches).
+  - Unchanged and refused (HIGH): Empty Trash(…), Delete Immediately…, Erase Deleted Items, Erase Junk Mail, and the
+    rest of `DESTRUCTIVE_LEXICON`. Restricted apps, System Settings (`CONFIRM_BUNDLES`), Evie's own app unchanged.
+  - The `PendingClick` replay after "yes" carries `op=MENU_ITEM_SELECT` and the `menu_path`, and `_ConfirmedChooser`
+    finds exactly one menu item with that path in the fresh read (else `CONFIRMED_TARGET_GONE`).
+  - Ellipsis and typographic quotes normalised before matching (`normalize`, #70), so "Clear History…" hits
+    "clear history".
+- **5. Tests first (fakes; each must fail on today's code):** menu read: depth, Apple menu skipped, separators dropped,
+  per-menu/total/time caps set `menu_truncated`, nothing pressed, `include_menus=False` leaves the observation
+  byte-identical to today; schema round-trip of `menu_targets`; executor: `AXPress` on the item, refusal when the item
+  is disabled or its title changed between read and act, refusal when the app is not in front; gate table: every title
+  in the #75 step 2 list (Delete … → ASK DELETE; Move to Trash → ASK DELETE; Clear History… / Revert To / Empty Caches
+  → ASK; Empty Trash… / Delete Immediately… / Erase … → BLOCK HIGH; New Folder / Show Path Bar → ALLOW) for
+  `menu_item_select` and for `click_element`; confirm-then-replay of a menu Delete; existing suite unchanged.
+- **6. Measured before freezing the caps (read-only, `menu_dump.py` extended):** 5 reads per app for the 9 v3 apps
+  with the proposed caps, medians and maxima of read time and item counts, and how often `AXEnabled` in the background
+  differs from the frontmost read (59 v3 items read disabled in the background on 10 Dec). If the read cannot meet
+  ~600 ms median in the front app, #75b reads menus only when the fast path finds no window match.
+- **Not in #75a:** any phrase → menu matching (#75b), tier 3 (#75c), opening menus visually, the Apple menu, the
+  status-bar menu extras (right side), System Settings pane names (P13, separate).
+- **Status:** PROPOSED. No code until the owner approves.
