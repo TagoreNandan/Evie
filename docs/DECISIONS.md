@@ -1433,4 +1433,9 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
 - **Tests:** `tests/test_quotes_discard_quiet_yes.py` (25: quotes ×5, exact "don't save", discard kinds ×5, LOW guards
   ×3, the save sheet ask→yes and ask→no, quiet yes re-ask, clear yes after, second quiet yes drops, threshold -40.0 /
   -40.1, quiet no, unknown level, and the level plumbing in VoiceInput and the service). Suite 2793 passed (was 2768).
-- **Status:** IMPLEMENTED and TESTED; not run live.
+- **Status:**
+  - **Parts 1-2 LIVE-VALIDATED** (owner's live check, 10 Dec 20:14): in Mail's save sheet, "click don't save" (straight
+    apostrophe) matched "Don’t Save" directly and asked first: row 1558 `click_element` BLOCKED
+    `CONFIRM_MEDIUM:DISCARD` (label hash `50deb5d10c`, the post-#70 hash), "yes" → row 1559 `click_element` SUCCESS.
+  - **Part 3 TESTED only:** a whispered "yes" measured -36 dBFS, above the -40 dBFS threshold, so the re-ask was not
+    exercised live.
