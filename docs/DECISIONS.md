@@ -1539,3 +1539,15 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
 - **Tests:** `tests/test_target_punctuation_and_relative_quiet_yes.py` (23 with #73; 19 failed on the previous code, 4
   guards passed: "Copy, paste.", "Wi-Fi", "1.5x", the -50.1 re-ask). Suite 2839 passed (was 2816).
 - **Status:** IMPLEMENTED and TESTED; not run live.
+
+### 75. PROPOSED (not implemented; owner to approve): whole-OS primitives and a live-vocabulary intent layer
+
+- **Design:** `docs/75_intent_layer_proposal.md` (read-only survey at `59a403a`). 13 closed primitives mapped onto
+  existing `Op` values; the biggest gap is the menu bar, which the observer never reads (`menu_bar_pruned=True`), so
+  `menu_item_select` has no targets and no phrase route. Intent layer: generic verb families (data) → live vocabulary
+  (window targets + menu-bar paths + apps) → tier 1 exact / tier 2 menu-title containment / tier 2b near-miss
+  (propose) → tier 3 FoundationModels index-or-NONE (propose-and-confirm only, #18). Gate, confirmations, re-observe
+  unchanged. Claude API excluded from the runtime (labels would leave the Mac); local open LLM only after a measured
+  RAM/latency spike.
+- **Corpus:** `docs/benchmark/tasks_v3_draft.md`, 124 phrases, 9 apps, targets unverified until a read-only menu dump.
+- **Status:** PROPOSED. No code until the owner approves.
