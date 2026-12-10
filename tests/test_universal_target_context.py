@@ -182,23 +182,23 @@ def test_subsequent_command_uses_established_target_even_if_ui_is_frontmost():
 
 
 def test_target_app_closed_clears_target_and_fails_closed():
+    """DECISIONS.md #68 (was: the remembered app read first and only, `assert_called_once_with(bundle_id=APP_A)`): the
+    app in front is read first; the remembered app only when the front app is undetermined. Here the front app is
+    undetermined, the remembered app has closed: the target is cleared and the command fails closed."""
     worker = _mock_worker()
     runtime = ComputerControlRuntime(worker, step_log=None)
     runtime.target_bundle_id = APP_A
 
-    # Target app closes, observe(bundle_id=APP_A) returns ERROR / UNAVAILABLE
-    worker.observe.return_value = ObserveResult(
-        status="ERROR", reason="Application is not running", observation=None
-    )
+    worker.observe.side_effect = [
+        ObserveResult(status="UNAVAILABLE", reason="FRONTMOST_UNRESOLVED: INSUFFICIENT_SOURCES", observation=None),
+        ObserveResult(status="ERROR", reason="Application is not running", observation=None),
+    ]
 
     res = runtime.run("click Submit")
 
-    # Target context cleared
     assert runtime.target_bundle_id is None
-    # Failed closed safely
     assert res.get("status") == "OBSERVE_FAILED"
-    # Never called frontmost fallback during this command
-    worker.observe.assert_called_once_with(bundle_id=APP_A)
+    assert [c.kwargs for c in worker.observe.call_args_list] == [{"frontmost": True}, {"bundle_id": APP_A}]
 
 
 def test_frontmost_fallback_restored_after_target_cleared():

@@ -223,9 +223,13 @@ def test_disabled_control_rejection():
     new_targets[ti] = t0
     cache.observation = cache.observation.model_copy(update={"targets": new_targets})
     req = _request(cache, Op.CLICK_ELEMENT, ti, ClickElementArgs(click_count=1))
+    # DECISIONS.md #68: a click needs its own app in front (was frontmost=AGREED, i.e. Safari, which now blocks first
+    # with TARGET_APP_NOT_FRONTMOST); TextEdit in front keeps this test about the disabled control.
+    textedit_front = cross_check([FrontmostReading(source="nsworkspace", app=TEXTEDIT),
+                                  FrontmostReading(source="app_ax_frontmost", app=TEXTEDIT)])
     res, _ = execute_action(
         req, utterance="click action", allowed_apps=frozenset({TEXTEDIT.bundle_id}),
-        cache=cache, backend=backend, clock=clock, frontmost=AGREED, reobserve=lambda pid: None
+        cache=cache, backend=backend, clock=clock, frontmost=textedit_front, reobserve=lambda pid: None
     )
     assert res.status is ActionStatus.BLOCKED and "DISABLED" in res.reason
 

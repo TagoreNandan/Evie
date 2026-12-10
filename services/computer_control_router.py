@@ -591,7 +591,7 @@ class ComputerControlRuntime:
             return {"status": "IDENTITY_NOT_VERIFIED", "reasons": reasons}
         pre = self._observe(bundle_id=pending.app)
         if pre.status != "OK" or pre.observation is None:
-            return {"status": "OBSERVE_FAILED", "reason": f"{pre.status}:{pre.reason}"}
+            return self._observe_failed(pre, pending.app)
         return self._session(f"click {pending.display}", pre.observation, pending.app, [], _ConfirmedChooser(pending),
                              risk_confirmed=pending.risk_confirm)
 
@@ -632,19 +632,27 @@ class ComputerControlRuntime:
         if activation:
             pre = self._observe(bundle_id=FINDER)
             if pre.status != "OK" or pre.observation is None:
-                return {"status": "OBSERVE_FAILED", "reason": f"{pre.status}:{pre.reason}"}
+                return self._observe_failed(pre, FINDER)
             observe_bundle = FINDER
-        elif self.target_bundle_id:
-            pre = self._observe(bundle_id=self.target_bundle_id)
-            if pre.status != "OK" or pre.observation is None:
-                self.target_bundle_id = None
-                return {"status": "OBSERVE_FAILED", "reason": f"{pre.status}:{pre.reason}"}
-            observe_bundle = self.target_bundle_id
         else:
+            # DECISIONS.md #68: the app in front first. The app remembered from the last "open ..." is read only when
+            # the front app cannot be determined, and is forgotten as soon as a different app is in front (run 3:
+            # after "open Notes", "click delete" in Finder read Notes).
             pre = self._observe(frontmost=True)
-            if pre.status != "OK" or pre.observation is None:
-                return {"status": "OBSERVE_FAILED", "reason": f"{pre.status}:{pre.reason}"}
-            observe_bundle = pre.observation.app.bundle_id
+            undetermined = pre.status == "UNAVAILABLE" and str(pre.reason or "").startswith("FRONTMOST_UNRESOLVED")
+            if pre.status == "OK" and pre.observation is not None:
+                if self.target_bundle_id and self.target_bundle_id != pre.observation.app.bundle_id:
+                    self.target_bundle_id = None
+                observe_bundle = pre.observation.app.bundle_id
+            elif undetermined and self.target_bundle_id:
+                remembered = self.target_bundle_id
+                pre = self._observe(bundle_id=remembered)
+                if pre.status != "OK" or pre.observation is None:
+                    self.target_bundle_id = None
+                    return self._observe_failed(pre, remembered)
+                observe_bundle = remembered
+            else:
+                return self._observe_failed(pre, None)
 
         obs0 = pre.observation
         chooser = FastPathChooser()
@@ -724,6 +732,22 @@ class ComputerControlRuntime:
             "audit_failures": orchestrator.audit_failures,
             "searched_app": spoken_app_name(obs0.app),                   # DECISIONS.md #53: spoken, never logged
             **({"confirm_question": confirm_question} if confirm_question else {})}
+
+    def _observe_failed(self, pre, bundle_id: Optional[str]) -> Dict[str, Any]:
+        """DECISIONS.md #68: a read that fails before any session starts still writes one audit row
+        (FAILED, OBSERVE_FAILED:<status>:<reason code>)."""
+        reason = f"OBSERVE_FAILED:{pre.status}:{reason_code(pre.reason) if pre.reason else '-'}"
+        if self.step_log is None:
+            return {"status": "OBSERVE_FAILED", "reason": f"{pre.status}:{pre.reason}"}
+        try:
+            from services.computer_control.audit import record_for_decision
+            from services.computer_control.models import AppIdentity
+            app = AppIdentity(bundle_id=bundle_id, pid=0) if bundle_id else None
+            self.step_log.write(record_for_decision(f"cc-{uuid.uuid4().hex[:12]}", 1, "plan", None, None, app,
+                                                    "ERROR", reason))
+        except Exception:
+            print("1 AUDIT_WRITE_FAILED OBSERVE_FAILED", flush=True)
+        return {"status": "OBSERVE_FAILED", "reason": f"{pre.status}:{pre.reason}"}
 
     def _observe(self, **kwargs):
         """Every worker observation, timed (DECISIONS.md #55): codes and numbers only, never labels or text."""

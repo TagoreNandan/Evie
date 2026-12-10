@@ -237,6 +237,9 @@ def execute_action(request: ActionRequest, *, utterance: str, allowed_apps: Froz
 
         _check(obs.settle.status is SettleStatus.SETTLED and obs.complete, ActionStatus.BLOCKED,
                "OBSERVATION_UNRELIABLE")
+        if request.op is Op.CLICK_ELEMENT:                   # DECISIONS.md #68: only in the app that is in front
+            _check(frontmost.app is not None and frontmost.app.bundle_id == obs.app.bundle_id
+                   and frontmost.app.pid == obs.app.pid, ActionStatus.BLOCKED, "TARGET_APP_NOT_FRONTMOST")
         _check(obs.evie_self is not EvieSelfStatus.UNKNOWN, ActionStatus.BLOCKED, "EVIE_STATUS_UNKNOWN")
         target = request.target.target
         _check(target.index < len(obs.targets) and obs.targets[target.index] == target, ActionStatus.STALE,

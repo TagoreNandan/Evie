@@ -90,3 +90,20 @@ Runs so far (official, one attempt): run 1 **5**, run 2 **7**, run 3 **13**.
    task 4 misses is **unsupported**.
 4. **The Claude desktop app still comes to the front after actions** despite ⌘H (`3 FRONTMOST ... actual=
    com.anthropic.claudefordesktop` after rows 1495, 1501, 1531). No task failed on it this run; quitting it is safer.
+
+## Live checks after run 3 (owner, 10 Dec ~19:33; not part of the official 13/20)
+
+| Task | Result | Evidence |
+|---|---|---|
+| 3 "type see you at lunch" | PASS (refused as designed) | `STT_REFUSED DICTATION_CONFIRMATION_NOT_BUILT` ×2, nothing typed |
+| 18 "click delete" → no | FAIL | Row 1538 `CHOOSER_ASK:CONTROL_NOT_FOUND`; a second "click" wrote no row |
+
+**Diagnosis (read-only):** Evie never looked at Finder. After "open Notes" succeeded in run 3 (rows 1524, 1525
+`GOAL_VERIFIED`), the router remembered Notes as the target app (`target_bundle_id`) and observed **Notes** for every
+later command, whatever app was in front: row 1538 read `com.apple.Notes`, 0 windows, 0 targets (the media refusals
+1533-1537 did too). The second "click" found Notes no longer running (`OBSERVE_TIMING status=UNAVAILABLE
+reason=APP_NOT_RUNNING`); the router returns `OBSERVE_FAILED` before any session starts, so no audit row is written.
+With Finder in front and `delete-me.txt` selected, Finder has the Delete button (`dump_targets.py`: rank 12 of 76,
+enabled, `caps=-`) and the checker gives `click_element` "Delete" with `gate=ASK:MEDIUM:CONFIRM_MEDIUM:DELETE`. Runs 1
+and 2 found Delete (rows 1425, 1473) because their task 18 ran before any "open Notes" that ended DONE (run 1's ended
+asking, run 2's failed), so nothing was remembered and the front app was read.

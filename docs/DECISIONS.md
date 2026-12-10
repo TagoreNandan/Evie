@@ -1148,6 +1148,8 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
 - **Status:** **LIVE-VALIDATED** (benchmark run 2, 10 Dec 18:00-18:17, `~/evie_bench_run2.txt`): `service.out` line 177, `1 PARSED verb=TYPE` then
   `1 REFUSED DICTATION_CONFIRMATION_NOT_BUILT`: a transcript that passed VoiceInput's raw check was refused by the router;
   no `set_text` row in the run. `1 PARSED` logged for every utterance.
+  Also live after run 3 (owner's check, 10 Dec ~19:33): task 3, two `STT_REFUSED DICTATION_CONFIRMATION_NOT_BUILT`,
+  nothing typed.
 
 ### 63. Large tables, outlines and lists are read through their visible rows
 
@@ -1288,3 +1290,38 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
 - **Status:** IMPLEMENTED and TESTED; not run live.
 - **Run 3 finding (10 Dec, `~/evie_bench_run3.txt`):** 42 `STT_LEVEL` lines; `n=1` = -35.2 dBFS, range -39.5 to
   -25.8 (mean -32.7). The first utterance is not quieter: the microphone-warm-up theory for task 4 is unsupported.
+
+### 68. The router reads the app in front first; failed reads are audited; a click needs its app in front
+
+- **Cause (live check after benchmark run 3, 10 Dec ~19:34):** task 18, "click delete" with `delete-me.txt` selected
+  in Finder, gave row 1538 `CHOOSER_ASK:CONTROL_NOT_FOUND` reading **Notes** (0 windows, 0 targets): after "open Notes"
+  ended DONE (rows 1524-1525), the router remembered Notes (`target_bundle_id`) and read it for every later command,
+  whatever was in front. A second "click" found Notes quit (`UNAVAILABLE APP_NOT_RUNNING`); the router returned
+  `OBSERVE_FAILED` before any session, so no audit row. With Finder in front, Finder has Delete (rank 12 of 76) and the
+  checker gives `gate=ASK:MEDIUM:CONFIRM_MEDIUM:DELETE`. Runs 1-2 found it because no "open Notes" had ended DONE
+  before their task 18.
+- **Checked first, as the owner asked:** a `click_element` did **not** refuse when another app was in front at act
+  time (fakes: a click on TextEdit with Safari agreed frontmost returned SUCCESS). Only copy, paste and key presses
+  checked the front app. Fixed here.
+- **Owner ruling, implemented:**
+  1. **Front app first** (`_run_single_command`): every command (other than open/quit, which read Finder) reads the
+     frontmost app. The remembered app is read only when the front app is undetermined
+     (`FRONTMOST_UNRESOLVED`), and is forgotten when the front app is a different app. Other front-read failures do not
+     fall back.
+  2. **Router-level read failures are audited** (`_observe_failed`): one row, FAILED,
+     `OBSERVE_FAILED:<status>:<reason code>`, for the app that was tried (front-app read, remembered app, Finder for
+     open/quit, or a confirmed click's app). Not written when the runtime has no step log.
+  3. **A click needs its app in front at act time** (executor): `click_element` is `BLOCKED TARGET_APP_NOT_FRONTMOST`
+     unless the agreed frontmost app is the observed app (same bundle and pid); logged by #64's `3 FRONTMOST` line.
+- **Expectation changes:**
+  - `test_universal_target_context.py::test_target_app_closed_clears_target_and_fails_closed`: was "the remembered
+    app is read first and only (`assert_called_once_with(bundle_id=APP_A)`)"; now the front read comes first, is
+    undetermined, then the remembered app's read fails: target cleared, `OBSERVE_FAILED`.
+  - `test_universal_action_substrate.py::test_disabled_control_rejection`: its frontmost fixture was Safari while the
+    click targets TextEdit, which now blocks first with `TARGET_APP_NOT_FRONTMOST`; it now has TextEdit in front, so it
+    still tests the disabled control.
+- **Tests:** `tests/test_front_app_first.py` (7: front app wins and the remembered app is forgotten; undetermined front
+  falls back; no remembered app writes a row; a quit remembered app writes one row and the next command reads the
+  front; another front-read failure does not fall back; a click refused with another app in front; a click runs with
+  its app in front). 6 fail on the previous code, the last guards the unchanged path. Suite 2746 passed (was 2739).
+- **Status:** IMPLEMENTED and TESTED; not run live.
