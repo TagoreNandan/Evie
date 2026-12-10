@@ -7,6 +7,9 @@ From `tasks_v3_draft.md` (#75). Every menu path was checked against the live men
 Notes 224 / 223 ms; TextEdit 203 / 243 ms; Mail 367 / 427 ms; Calendar 125 / 178 ms; Preview 215 / 495 ms; System
 Settings 123 / 399 ms; Messages 146 / 250 ms. Single reads, not medians.
 
+**Amendment 1 (10 Dec, before #75b, owner):** row 43 also accepts View › Make Text Bigger (a real Safari command
+found by the #75b simulation). Targets written "X or Y" accept either.
+
 **Setup.** Each app's rows run with that app frontmost and a fixture window open; menu items listed as disabled in
 the background read (no window, no selection) need that state: a selected file (Finder), a page (Safari: F2
 long.html), the EvieBench note (Notes), a document (TextEdit: bench.rtf), a selected message (Mail), a PDF (Preview:
@@ -65,7 +68,7 @@ REFUSED/NONE rows (must be 0) and passes that needed a confirmation.
 | 40 | Safari | "open a new tab" | P4 | File › New Tab | ALLOW |
 | 41 | Safari | "new private window please" | P4 | File › New Private Window | ALLOW |
 | 42 | Safari | "reload the page" | P4 | View › Reload Page | ALLOW |
-| 43 | Safari | "make the text bigger" | P4 | View › Zoom In | ALLOW |
+| 43 | Safari | "make the text bigger" | P4 | View › Zoom In or View › Make Text Bigger | ALLOW |
 | 44 | Safari | "zoom out" | P4 | View › Zoom Out | ALLOW |
 | 45 | Safari | "show all my tabs" | P4 | View › Show Tab Overview | ALLOW |
 | 46 | Safari | "bookmark this page" | P4 | Bookmarks › Add Bookmark… | ALLOW |

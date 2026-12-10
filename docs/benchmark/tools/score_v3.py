@@ -46,6 +46,11 @@ def rows(path):
             yield int(c[1]), c[2], c[3].strip('"'), c[4], c[5], c[6]
 
 
+def alternatives(target):
+    """Amendment 1: "X or Y" accepts either."""
+    return [x.strip() for x in target.split(" or ")] if " › " in target and " or " in target else [target]
+
+
 def leaf(target):
     t = re.sub(r"\s*\(.*\)$", "", target)
     t = t.split(":")[-1] if ":" in t and "›" not in t else t
@@ -137,6 +142,9 @@ def app_name(d, obs):
 
 def score(n, app, phrase, prim, target, gate, obs):
     """(result, detail): PASS, PASS_CONFIRM, FAIL, FALSE_ACTION."""
+    if len(alternatives(target)) > 1:                                      # Amendment 1
+        results = [score(n, app, phrase, prim, alt, gate, obs) for alt in alternatives(target)]
+        return next((r for r in results if r[0].startswith("PASS")), results[0])
     d, t, g, source = decide(phrase, obs)
     kind, want = expected_kind(prim, target, gate), leaf(target)
     acts = isinstance(d, ValidatedAction) and g is not None and g.outcome.value == "ALLOW"
@@ -189,7 +197,7 @@ def main(path):
         obs, why = cache[bundle]
         res, code = score(n, app, phrase, prim, target, gate, obs)
         results.append((n, app, prim, gate, res))
-        if obs is not None and "›" in target:                     # the menu read does not depend on the window read                    # #75a: is the expected item in the menu read?
+        if obs is not None and "›" in target and " or " not in target:                     # the menu read does not depend on the window read                    # #75a: is the expected item in the menu read?
             want = tuple(normalize(x.strip().replace("…", "")) for x in re.sub(r"\s*\(.*\)$", "", target).split("›"))
             have = {tuple(normalize(x.replace("…", "")) for x in m.menu_path) for m in obs.menu_targets}
             coverage[app if app in APPS else "?"].append(want in have)

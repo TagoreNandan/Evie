@@ -1735,3 +1735,9 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   personal menus never matched); front-door ordering (dictation, compound, confirmation unchanged); `menu_index`
   validation; replay after "yes" by path, refused if the item changed; NONE phrases propose nothing; v3 re-score.
 - **Status:** PROPOSED. No code until the owner approves.
+
+### 75b-pre. v3 amendment 1 (before #75b)
+
+- **Owner ruling (10 Dec):** v3 row 43 "make the text bigger" also accepts View › Make Text Bigger (a real Safari menu
+  command the #75b simulation matched; the row expected only View › Zoom In). `tasks_v3.md` records it as Amendment 1;
+  `score_v3.py` accepts either of "X or Y". Recorded before any #75b code.
