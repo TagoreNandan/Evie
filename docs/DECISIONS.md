@@ -1267,4 +1267,6 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   a fully visible table reads everything; no `AXVisibleRows` is unchanged), the `AXRows` count, columns not mistaken
   for rows (with and without `AXRows`), and four label-hash tests including a real click row). 6 fail on the previous
   code; 4 guard unchanged paths. Suite 2730 passed (was 2720).
-- **Status:** IMPLEMENTED and TESTED; not run live. Notes timings are estimates until the live check.
+- **Status:** **LIVE-VALIDATED** (owner's live check, 10 Dec, row 1485): "paste" into the EvieBench note,
+  `paste_clipboard` SUCCESS; the Notes look took 1.8 s, `caps=-` (run 2: 6.4-8.4 s, `caps=time`, refused). The label hash
+  is on the row's target summary.

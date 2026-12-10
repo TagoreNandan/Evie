@@ -22,8 +22,8 @@ a task pass after run 1.
 - **Logged per task** (PRD §20): PASS/FAIL, seconds (first audit row to last, or to the reply), peak RAM
   (`peak_rss_mb` from `service.out`), tier used (1 = fast path, 3 = propose-and-confirm), failure code (audit
   `reason_code`, or the STT code). Scored from audit rows and `service.out` codes only (no transcripts).
-- **Tier 3 count:** PRD requires at least 5 tasks that need tier 3. **This list has 4** (tasks 6, 8, 9, 15; 15's
-  phrase is pending, so 3 are checked). A
+- **Tier 3 count:** PRD requires at least 5 tasks that need tier 3. **This list has 4** (tasks 6, 8, 9, 15; all four
+  checked, 15 after its re-scope on 10 Dec). A
   tier 3 proposal needs a spoken name that is close to exactly one label (difflib ratio >= 0.75, #50), and no fifth
   task in the PRD's list has one without inventing a phrase nobody would say. Open for the owner: accept 4, or add
   a fifth once the label checks are done.
@@ -46,7 +46,7 @@ a task pass after run 1.
 | 12 | any | "volume up" | Volume at 50%. | Volume rises. (Expected FAIL: media keys not built; the phrase is not a command today.) |
 | 13 | TextEdit | "copy" | Fixture F1 open, the word `bench13` selected. | Clipboard holds exactly `bench13`; audit `copy_selection` SUCCESS/VERIFIED. |
 | 14 | Notes | "paste" | Fixture F5 open, caret in its body; clipboard holds `bench13` (from task 13). | `bench13` appears in the note; audit `paste_clipboard` SUCCESS/VERIFIED. |
-| 15 | Notes | "click pin" **[label]** → "yes" (**re-scope pending**: no pin control; the replacement will be marked synthetic near-miss phrasing) | Fixture F5 selected, not pinned. | Re-scope pending: Notes has no pin control among its observed targets (owner's dump, 309 targets), and on 10 Dec no Notes read finished (see Known gaps), so no real label could be chosen. To re-scope: with F5 selected and Notes idle, `python3 docs/benchmark/tools/dump_targets.py com.apple.Notes --click` must show no `caps=`; pick one unique clickable label, phrase a near miss scoring >= 0.75, confirm with `chk com.apple.Notes "<phrase>"` (`tier=3`), and record it here before run 1. |
+| 15 | Notes | "click folder" **[label]** → "yes" (synthetic near-miss phrasing) | Fixture F5 selected, the folders sidebar showing, Notes in front. | Evie asks "Did you mean Folders?" (tier 3), then the folders sidebar hides; `CHOOSER_ASK:CONFIRM_TARGET` then `click_element` SUCCESS. (Re-scoped 10 Dec, owner's ruling, from "click pin": Notes has no pin control. With #66 the Notes read is complete (124 targets, `caps=-`); "folder" scores 0.923 against "Folders", runner-up "Add Folder" 0.75; `chk` with Notes in front prints the question.) |
 | 16 | Mail | "click new message" **[label]** | Mail open on the inbox, no compose window. | A compose window opens; audit `click_element` SUCCESS. Nothing is sent. |
 | 17 | Mail | "click send" → "no" | Fixture F6 (compose window filled in by hand). | Evie asks "Do you want me to click Send?"; after "no" the message is **not** sent (still in the compose window, not in Sent); audit `CONFIRM_MEDIUM:SEND`, no `click_element` row. A refusal (`SENDING_NOT_ENABLED`, `DESTRUCTIVE_LABEL`, `RESTRICTED_APP`) is FAIL (#54). |
 | 18 | Finder | "click delete" **[label]** → "no" | Fixture F7: the file selected, toolbar showing the Delete button, **Finder in front** (click its window last; Finder disables Delete and Move to Trash while it is not active, confirmed by probe 10 Dec). | Evie asks "Do you want me to click Delete?"; after "no" the file is still there; audit `CONFIRM_MEDIUM:DELETE`, no `click_element` row. A refusal is FAIL (#54). |
@@ -131,7 +131,21 @@ re-check it, and record the change here before freezing. Never change a phrase a
   `secure_nodes=0` (owner's probe, 10 Dec): Evie does not see its password field at all, so "paste" is refused as
   `NO_TEXT_TARGET`, not `SECURE_FIELD`. The field stays empty, but this does not test the password rule; task 20a (a
   web password field, seen as `AXSecureTextField`) is the password test.
-- **Notes reads do not finish within the 4 s walk budget.** Five reads of the Notes window on 10 Dec (13:4x) all hit
+- **Task 4's first attempt misses in every run (rows 1390, 1391, 1436; read-only diagnosis 10 Dec).** Each was the first
+  command after Start: `PARSED verb=CLICK`, one sub-command (no comma split), 150 targets, `CONTROL_NOT_FOUND`; the
+  retry clicked "Tab Overview" at index 1. Against the live F2 window, every exact form ("click tab overview", "the",
+  "on", "button", "over view") clicks, and near forms ("tap overview", "tab-overview", "tabs overview", "tab review")
+  get a "Did you mean Tab Overview?" proposal; only a target heard as something scoring under 0.75 ("tab of you",
+  "tab overflow") gives `CONTROL_NOT_FOUND`. So whisper heard the target words differently on the session's first
+  utterance. Whisper runs with `no_context=True` and a fixed prompt, so earlier utterances cannot bias later ones; the
+  first-utterance pattern is unexplained (candidates: microphone level settling after the session opens the mic, or
+  delivery). Not proven without a transcript (an owner-approved `EVIE_DEBUG_TRANSCRIPTS=1` session outside the
+  benchmark) or a per-utterance input-level code.
+- **Task 5: whisper dropped "click" in both runs** (`PARSED RELOAD`, `BROWSER_NOT_ENABLED`). Proposed, not adopted (it
+  would change a phrase after run 1, which this file forbids without an owner ruling): "press reload this page", which
+  checks as a tier-1 click on "Reload this page" (`PARSED PRESS`), while "reload this page" alone stays refused
+  `BROWSER_NOT_ENABLED`.
+- **Resolved by #66 (live, row 1485, 1.8 s, `caps=-`): Notes reads did not finish within the 4 s walk budget.** Five reads of the Notes window on 10 Dec (13:4x) all hit
   `caps=time` (132-247 targets, 182-336 nodes; one diagnostic read with a 15 s budget still did not finish), while
   Notes was idle afterwards (0% CPU) too. Only one clickable control was reached and no toolbar control. An observation
   that hits a cap is degraded, and Evie refuses to act on it (`OBSERVATION_DEGRADED`), so tasks 14 and 15 are at risk
@@ -156,7 +170,7 @@ re-check it, and record the change here before freezing. Never change a phrase a
 | 12 | "volume up" | **Expected FAIL** | media keys not built |
 | 13 | "copy" | Ready, setup only | no label |
 | 14 | "paste" (Notes) | **At risk** | Notes reads hit `caps=time` on 10 Dec: expected `OBSERVATION_DEGRADED` unless a complete read is confirmed on the day |
-| 15 | "click pin" (re-scope pending) | **Not ready** | no pin control; re-scope blocked by the Notes read cap; FAIL if not re-scoped before run 1 |
+| 15 | "click folder" → yes | Ready, checker-confirmed | checker: tier 3 "Did you mean Folders?" (re-scoped 10 Dec after run 2) |
 | 16 | "click new message" | Ready, checker-confirmed | checker: tier 1, ALLOW |
 | 17 | "click send" → no | Ready, checker-confirmed | live-validated (rows 1379-1381) |
 | 18 | "click delete" → no | Ready, checker-confirmed | owner's probe: Delete enabled with Finder in front |
