@@ -320,7 +320,10 @@ def execute_action(request: ActionRequest, *, utterance: str, allowed_apps: Froz
             _check(backend.is_active(pid) is True and backend.app_reports_frontmost(pid) is True,
                    ActionStatus.BLOCKED, "TARGET_APP_NOT_ACTIVE")
             focused = backend.focused_element(handles.app)
-            _check(focused is not None and backend.same(focused, element) and backend.is_focused(element) is True,
+            _check(focused is not None, ActionStatus.BLOCKED, "TEXT_AREA_NOT_FOCUSED_LIVE")
+            # DECISIONS.md #61: the keys go to the live focus; never to a secure field, checked right before sending
+            _check(backend.is_secure_element(focused) is False, ActionStatus.BLOCKED, "SECURE_FIELD")
+            _check(backend.same(focused, element) and backend.is_focused(element) is True,
                    ActionStatus.BLOCKED, "TEXT_AREA_NOT_FOCUSED_LIVE")
             evidence["target_pid"] = pid
             runners[request.op] = partial(_press_key if request.op is Op.PRESS_KEY else _paste, pid=pid)

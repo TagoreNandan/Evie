@@ -402,6 +402,17 @@ def _unique_target(rule: str, ci: ChooserInput, op: Op, candidates, none_reason:
     return _ask(rule, "AMBIGUOUS_TARGET", question, [t.index for t in candidates])
 
 
+def _focused_text_target(rule: str, ci: ChooserInput, op: Op, question: str,
+                         args: Optional[Dict[str, Any]] = None) -> FastPathResult:
+    """DECISIONS.md #61: paste, type and select all act only on the field that has the keyboard focus. A focused
+    secure (password) field is refused outright; no other field is ever chosen in its place, and with no focused
+    text field nothing is chosen (NO_TEXT_TARGET)."""
+    if any(t.focused is True and t.secure for t in ci.targets):
+        return _blocked(rule, "SECURE_FIELD")
+    focused = [t for t in _targets_for(ci, op) if t.focused is True]
+    return _unique_target(rule, ci, op, focused, "NO_TEXT_TARGET", question, args)
+
+
 def _app_name(raw: str) -> str:
     name = normalize(raw) or ""
     name = re.sub(r"^the\s+", "", name)
@@ -507,11 +518,9 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = (),
         if re.search(r"\b(?:in|into|inside)\b", text_val, re.IGNORECASE):
             return FastPathResult(kind="NO_MATCH")
         span = list(text_payload_span(utterance))         # exact: nothing after the prefix is rewritten
-        candidates = _targets_for(ci, Op.SET_TEXT)
-        focused = [t for t in candidates if t.focused is True]           # typing goes where the keyboard focus is
-        return _unique_target("type", ci, Op.SET_TEXT, focused if len(focused) == 1 else candidates, "NO_TEXT_TARGET",
-                              "There is more than one text field here. Which one should I type into?",
-                              {"text_span": span, "mode": "insert_at_cursor"})
+        return _focused_text_target("type", ci, Op.SET_TEXT,
+                                    "There is more than one text field here. Which one should I type into?",
+                                    {"text_span": span, "mode": "insert_at_cursor"})
 
     m = _ALIGN.match(utterance)
     phrase = None if m else _ALIGN_PHRASE.match(utterance)
@@ -530,10 +539,8 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = (),
         return _blocked("align", "ALIGNMENT_CONTROL_NOT_AVAILABLE")
 
     if _SELECT_ALL.match(utterance):
-        candidates = _targets_for(ci, Op.SELECT_TEXT)
-        focused = [t for t in candidates if t.focused is True]
-        return _unique_target("select_all", ci, Op.SELECT_TEXT, focused if len(focused) == 1 else candidates,
-                              "NO_TEXT_TARGET", "Which text should I select?", {"location": 0, "length": 100_000})
+        return _focused_text_target("select_all", ci, Op.SELECT_TEXT, "Which text should I select?",
+                                    {"location": 0, "length": 100_000})
 
     m = _CLICK.match(utterance)
     if m:
@@ -561,10 +568,7 @@ def fast_path(ci: ChooserInput, installed_apps: Sequence[AppRef] = (),
     if _COPY.match(utterance):
         return _action("copy", ci, Op.COPY_SELECTION)
     if _PASTE.match(utterance):
-        candidates = _targets_for(ci, Op.PASTE_CLIPBOARD)
-        focused = [t for t in candidates if t.focused is True]
-        return _unique_target("paste", ci, Op.PASTE_CLIPBOARD, focused if len(focused) == 1 else candidates,
-                              "NO_TEXT_TARGET", "Which field should I paste into?")
+        return _focused_text_target("paste", ci, Op.PASTE_CLIPBOARD, "Which field should I paste into?")
 
     m = _SCROLL.match(utterance)
     if m:

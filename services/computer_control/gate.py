@@ -92,6 +92,10 @@ class GatePolicy:
 DEFAULT_POLICY = GatePolicy()
 
 
+# DECISIONS.md #61: ops delivered as keystrokes to the app's keyboard focus (not to an observed element)
+KEYBOARD_OPS = frozenset({Op.PASTE_CLIPBOARD, Op.PRESS_KEY})
+
+
 class GateContext(_Strict):
     op: Op
     args: OpArgs
@@ -99,6 +103,7 @@ class GateContext(_Strict):
     app: AppIdentity                       # app the action lands in (for activate_app: the app to activate)
     window: Optional[WindowKey] = None     # window the target lives in
     allowed_apps: FrozenSet[str] = Field(..., min_length=1)
+    focused_secure: bool = False           # DECISIONS.md #61: the observation's keyboard focus is a secure field
 
 
 def _decision(outcome: GateOutcome, risk: RiskLevel, reason: str) -> GateDecision:
@@ -143,6 +148,8 @@ def evaluate(ctx: GateContext, policy: GatePolicy = DEFAULT_POLICY, confirmed: b
     if is_evie_self(ctx.app, ctx.window, ctx.target, policy):
         return _block(RiskLevel.FORBIDDEN, "EVIE_SELF")
     if target is not None and target.is_secure:
+        return _block(RiskLevel.FORBIDDEN, "SECURE_FIELD")
+    if ctx.focused_secure and ctx.op in KEYBOARD_OPS:      # #61: keys land on the focus, whatever the target
         return _block(RiskLevel.FORBIDDEN, "SECURE_FIELD")
     if ctx.app.bundle_id in policy.no_observe_bundles:
         return _block(RiskLevel.FORBIDDEN, "SENSITIVE_APP")
@@ -253,4 +260,6 @@ def context_for(op: Op, args: OpArgs, target: Optional[ResolvedTarget], observat
         app = known.get(args.bundle_id) or AppIdentity(bundle_id=args.bundle_id, pid=0)
         return GateContext(op=op, args=args, target=None, app=app, window=None, allowed_apps=allowed_apps)
     window = observation.window_for(target.target) if target is not None else observation.window
-    return GateContext(op=op, args=args, target=target, app=observation.app, window=window, allowed_apps=allowed_apps)
+    focused_secure = any(t.focused is True and t.is_secure for t in observation.targets)
+    return GateContext(op=op, args=args, target=target, app=observation.app, window=window, allowed_apps=allowed_apps,
+                       focused_secure=focused_secure)

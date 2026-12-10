@@ -72,6 +72,9 @@ class FakeLive(FakeBackend):
     def is_focused(self, el):
         return el.attrs.get("AXFocused")
 
+    def is_secure_element(self, el):                        # DECISIONS.md #61: read live before any key is sent
+        return "AXSecureTextField" in (el.attrs.get("AXRole"), el.attrs.get("AXSubrole"))
+
     def text_state(self, el):
         return el.text, el.sel
 

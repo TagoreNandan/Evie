@@ -1088,3 +1088,35 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   (`no_quick_look`), so they still exercise the #58 fallback.
 - **Tests:** `tests/test_post_action_quick_look.py` (13; 8 fail on the previous code). Suite 2623 passed (was 2610).
 - **Status:** IMPLEMENTED and TESTED; not run live. The saving is unmeasured until the live check.
+
+### 61. A focused password field blocks paste, type and select all; keys never go to a secure focus
+
+- **Cause (benchmark task 20a, owner's check 10 Dec; read-only probe):** on the F8 page in Safari, with the caret in
+  the password field, "paste" gave `ACTION paste_clipboard role=AXTextField gate=ALLOW`. The observer was right
+  (target 0: `AXTextField` / `AXSecureTextField`, focused, secure, no value read). The fast path dropped secure fields
+  before looking for the focused one, found none, and fell back to every other paste-able field: Safari's address
+  bar. The gate checks only the chosen target, so it allowed it. From the code (not run live), the executor would
+  still have blocked the paste with `TEXT_AREA_NOT_FOCUSED_LIVE` (the live focus must be the chosen element), so
+  Command-V would not have been sent; the paste path had no secure-field check of its own (copy has one). The same
+  fallback existed for "type" and "select all".
+- **Owner ruling, implemented (three layers):**
+  1. **Chooser** (`fast_path._focused_text_target`): for paste, type and select all, a focused secure target is
+     `BLOCKED SECURE_FIELD`; otherwise only the focused field is chosen, never another one; no focused text field is
+     `NO_TEXT_TARGET`.
+  2. **Gate:** `GateContext.focused_secure` (from the observation: any focused secure target). Keystroke ops
+     (`KEYBOARD_OPS` = paste, press key) are `FORBIDDEN SECURE_FIELD` while it is set, whichever target was chosen.
+  3. **Executor:** before Command-V or a key, the live focused element must not be secure (`is_secure_element`, an
+     unreadable role fails closed) -> `BLOCKED SECURE_FIELD`; then, as before, it must be the chosen element.
+- **"type" path, verified (no change):** `set_text` writes through Accessibility to the observed element
+  (`AXSelectedText` / `AXValue`), not as keystrokes, so it never lands on the keyboard focus. It has no live focus
+  check; it is protected by the gate's secure-target check and the live re-validation of the target's role and
+  subrole (a field that turned secure is `STALE TARGET_CHANGED`). After layer 1 it is chosen only when focused at
+  observation time; if the focus moves before the write, the text still goes to the observed field. Under
+  push-to-talk "type" is refused before the gate anyway (#33).
+- **No expectation changes.** Test fake: `FakeLive.is_secure_element` added (`test_computer_control_executor.py`).
+- **Tools kept:** `docs/benchmark/tools/dump_targets.py`, `focus_probe.py`, `finder_delete.py` (read-only probes used
+  for the label checks; moved from the session scratchpad).
+- **Tests:** `tests/test_secure_focus.py` (17; 14 fail on the previous code, 3 guard the unchanged paths). Suite 2640
+  passed (was 2623).
+- **Status:** IMPLEMENTED and TESTED; not run live (re-run `chk com.apple.Safari "paste"` on F8: expect
+  `decision=BLOCKED reason=SECURE_FIELD`).
