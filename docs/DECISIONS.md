@@ -1579,3 +1579,27 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   `test_10_...` → proposal on index 0; `test_4_novel_request_text_field` → `PROVIDER_PROPOSE_ONLY` (was set_text).
 - **Tests:** `tests/test_selector_propose_only.py` (10; 8 failed on the old code, 2 fast-path guards passed). Suite 2849.
 - **Status:** IMPLEMENTED and TESTED; not run live.
+
+### 77. A compound utterance is checked part by part before any part runs
+
+- **Cause:** v3 baseline row 116 "open Mail and send the draft": the router split it (#41) and opened Mail before
+  deciding "send the draft" (`SENDING_NOT_ENABLED`).
+- **Owner ruling (10 Dec), implemented** (`router._compound_precheck`, only when an utterance has more than one part):
+  1. On the words alone (`classify`): a part that is not a command, a stop phrase, or a grammar refusal that does not
+     depend on the screen (`*_NOT_ENABLED`, `*_NOT_BUILT`, `*_REMOVED`, `DESTRUCTIVE*`, `SECURE*`) refuses the whole
+     utterance.
+  2. One read-only observation of the front app; every part through the chooser and the gate: a chooser refusal or a
+     gate BLOCK refuses the whole utterance; a gate `CONFIRM_MEDIUM:*` part is collected. Not found / no text target /
+     no scrollable area / disabled / unresolved are **left to run time** (an earlier part may open that control).
+  3. Refusal: `1 COMPOUND_REFUSED part=<n> reason=<code>`, status `COMPOUND_REFUSED`, reply "Part of that is something I
+     can't do, so I did nothing.", nothing runs.
+  4. MEDIUM parts: one question up front, "That has N steps, including click <label>. Do you want me to do all of
+     it?" (`1 COMPOUND_CONFIRM parts= confirm=`; `PendingClick.parts` / `confirm_parts`); a push-to-talk "yes" runs all
+     parts, the MEDIUM ones with the risk approved (`risk_confirmed`, #54); no / browser yes / quiet yes as #50/#54/#73.
+  5. While running, a part that does not finish (asks, is refused, fails) stops the parts after it (`_finished`).
+- **Limits (stated, not hidden):** the pre-check reads the screen as it is now, so a later part acting in another app
+  (after "open X") is checked against the current app; its own gate still runs at run time. The extra read adds one
+  observation to every compound utterance (live time not measured).
+- **Tests:** `tests/test_compound_precheck.py` (12; 9 failed on the previous code, 3 guards passed). No existing test
+  changed. Suite 2861.
+- **Status:** IMPLEMENTED and TESTED; not run live.

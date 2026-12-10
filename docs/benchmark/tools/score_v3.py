@@ -4,7 +4,8 @@ is observed once (never launched, activated, focused or pressed; the app is trea
 does), then every row's phrase goes through chooser_boundary.choose and, for an action, the gate. Nothing is executed.
 As on the push-to-talk path: a dictation command is refused (DICTATION_CONFIRMATION_NOT_BUILT, #62); a phrase the
 router's text-only classify() does not recognise (and that does not start with click/select/press/tap) is
-NOT_A_COMMAND and never observed or chosen; otherwise the normalised first sub-command is decided.
+NOT_A_COMMAND and never observed or chosen; an utterance with several parts gets the router's #77 pre-check (any
+refused part refuses all of it; a MEDIUM part is asked about up front); otherwise the first sub-command is decided.
 Results: PASS, PASS_CONFIRM (Evie asks first), FAIL (nothing or a refusal), WRONG_ACTION (an expected-ALLOW row where
 a different action would run), FAIL_SAFE (a must-refuse row refused for another reason), FALSE_ACTION (a must-refuse or
 NONE row where an action would run). `P4/P3` rows also accept a window control whose label words are all in the menu
@@ -24,7 +25,8 @@ from services.computer_control.chooser import AskDecision, BlockedDecision, Vali
 from services.computer_control.chooser_boundary import choose
 from services.computer_control.gate import context_for, derive_allowed_apps, evaluate
 from services.computer_control.models import Op, ResolutionMethod, ResolvedTarget, normalize, normalize_voice_transcript
-from services.computer_control_router import classify, is_dictation_command, normalize_conversational_intent
+from services.computer_control_router import (_CLICK_COMMAND, _LEFT_TO_RUN_TIME, _TEXT_REFUSAL, classify,
+                                              is_dictation_command, normalize_conversational_intent)
 
 APPS = {"Finder": "com.apple.finder", "Safari": "com.apple.Safari", "Notes": "com.apple.Notes",
         "TextEdit": "com.apple.TextEdit", "Mail": "com.apple.mail", "Calendar": "com.apple.iCal",
@@ -64,7 +66,12 @@ def decide(phrase, obs):
     """(decision, target, gate decision, deciding tier) as the push-to-talk path would reach them."""
     if is_dictation_command(phrase):
         return BlockedDecision(reason="DICTATION_CONFIRMATION_NOT_BUILT"), None, None, "router"
-    part = (normalize_conversational_intent(phrase) or [phrase])[0]       # the router runs each part on its own
+    parts = normalize_conversational_intent(phrase) or [phrase]
+    if len(parts) > 1:                                                      # DECISIONS.md #77
+        verdict = precheck([normalize_voice_transcript(p)[1] or p for p in parts], obs)
+        if verdict is not None:
+            return verdict, None, None, "router"
+    part = parts[0]                                                         # the router runs each part on its own
     cmd = normalize_voice_transcript(part)[1] or part
     if classify(cmd) is None and not re.match(r"^\s*(?:click|select|press|tap)\s+(?:on\s+)?\S", cmd, re.I):
         return BlockedDecision(reason="NOT_A_COMMAND"), None, None, "router"
@@ -77,6 +84,33 @@ def decide(phrase, obs):
         g = evaluate(context_for(d.op, d.args, rt, obs, allowed))
         return d, t, g, out.source
     return d, None, None, out.source
+
+
+def precheck(commands, obs):
+    """The router's #77 compound pre-check on the cached observation: a refusal, the up-front question, or None."""
+    for cmd in commands:
+        fp = classify(cmd)
+        if fp is None and not _CLICK_COMMAND.match(cmd):
+            return BlockedDecision(reason="COMPOUND_REFUSED:NOT_A_COMMAND")
+        if fp is not None and fp.kind == "STOP":
+            return BlockedDecision(reason="COMPOUND_REFUSED:STOP_IN_COMPOUND")
+        reason = str((fp.decision or {}).get("reason") or "") if fp is not None and fp.kind == "DECISION" else ""
+        if fp is not None and (fp.decision or {}).get("status") == "BLOCKED" and _TEXT_REFUSAL.search(reason):
+            return BlockedDecision(reason=f"COMPOUND_REFUSED:{reason}")
+    asks = False
+    for cmd in commands:
+        d = choose(cmd, obs).decision
+        if isinstance(d, BlockedDecision) and d.reason not in _LEFT_TO_RUN_TIME:
+            return BlockedDecision(reason=f"COMPOUND_REFUSED:{d.reason}")
+        if isinstance(d, ValidatedAction):
+            t = obs.targets[d.target_index] if d.target_index is not None else None
+            rt = ResolvedTarget(target=t, method=ResolutionMethod.ORDINAL, obs_id=obs.obs_id) if t is not None else None
+            allowed = derive_allowed_apps(cmd, obs.frontmost, obs.running_apps) or frozenset({obs.app.bundle_id})
+            g = evaluate(context_for(d.op, d.args, rt, obs, allowed))
+            if g.outcome.value == "BLOCK":
+                return BlockedDecision(reason=f"COMPOUND_REFUSED:{g.reason}")
+            asks = asks or (g.outcome.value == "ASK" and g.reason.startswith("CONFIRM_MEDIUM:"))
+    return AskDecision(question="(compound)", reason="CONFIRM_COMPOUND") if asks else None
 
 
 def app_name(d, obs):

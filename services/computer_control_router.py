@@ -23,12 +23,13 @@ logger = logging.getLogger(__name__)
 
 from dataclasses import dataclass, replace
 
-from services.computer_control.chooser import AppRef, AskDecision, ChooserInput, build_input
+from services.computer_control.chooser import AppRef, AskDecision, BlockedDecision, ChooserInput, ValidatedAction, build_input
 from services.computer_control.chooser_boundary import ChooserOutcome, FastPathChooser, _checked, validate_output
 from services.computer_control.fast_path import (_TEXT, FastPathResult, _name, _targets_for, app_proposal_for,
                                                  control_name, fast_path, proposal_for)
-from services.computer_control.gate import CONFIRM_PREFIX, derive_allowed_apps
-from services.computer_control.models import ActionStatus, Op, normalize_voice_transcript
+from services.computer_control.gate import CONFIRM_PREFIX, context_for, derive_allowed_apps, evaluate
+from services.computer_control.models import (ActionStatus, GateOutcome, Op, ResolutionMethod, ResolvedTarget,
+                                              normalize_voice_transcript)
 from services.computer_control.orchestrator import POST_ACTION_READ_S, Orchestrator
 from services.computer_control.session import ActiveSessionSlot, ComputerControlSession, SessionConflict
 from services import debug_transcripts
@@ -313,6 +314,7 @@ def reply_for(summary: Dict[str, Any]) -> str:
                 "CONFIRMATION_TOO_QUIET": "I didn't hear that clearly. Please say yes or no.",   # #70
                 "CONFIRMATION_TOO_QUIET_DROPPED": "I still didn't hear a clear yes, so I did nothing.",
                 "DICTATION_REFUSED": DICTATION_REFUSED_REPLY,                          # DECISIONS.md #62
+                "COMPOUND_REFUSED": "Part of that is something I can't do, so I did nothing.",   # #77
                 "IDENTITY_NOT_VERIFIED": "Computer control isn't available in this runtime.",
                 "UNAVAILABLE": "Computer control isn't available here.",
                 "OBSERVE_FAILED": "I couldn't read the screen, so I did nothing."}.get(status, "I did nothing.")
@@ -461,6 +463,20 @@ def _provider_proposal(cmd_text: str, obs):
     return next((t for t in obs.targets if t.index == d.candidates[0]), None)
 
 
+# DECISIONS.md #77: grammar refusals that do not depend on the screen, and chooser outcomes left to run time in a
+# compound pre-check (a later part's control may appear only after an earlier part runs).
+_TEXT_REFUSAL = re.compile(r"(?:_NOT_ENABLED|_NOT_BUILT|_REMOVED)$|^DESTRUCTIVE|^SECURE")
+_LEFT_TO_RUN_TIME = frozenset({"CONTROL_NOT_FOUND", "NO_TEXT_TARGET", "NO_SCROLLABLE_AREA", "TARGET_NOT_FOUND",
+                               "CONTROL_DISABLED", "UNRESOLVED_REFERENCE"})
+_CLICK_COMMAND = re.compile(r"^\s*(?:click|select|press|tap)\s+(?:on\s+)?\S", re.I)
+
+
+def _finished(res: Any) -> bool:
+    """#77: a part that ended without finishing (asked, refused, failed) stops the parts after it."""
+    return isinstance(res, dict) and res.get("status") == "SESSION_ENDED" and \
+        res.get("final_state") in ("DONE_VERIFIED", "DONE_UNVERIFIED") and not res.get("ask_reason")
+
+
 @dataclass(frozen=True)
 class PendingClick:
     """A click Evie proposed ("Did you mean four?", #50) or a MEDIUM action it asked about ("Do you want me to click
@@ -474,6 +490,8 @@ class PendingClick:
     op: Op = Op.CLICK_ELEMENT
     risk_confirm: bool = False      # #54: the yes approves the MEDIUM risk (the gate then allows that one action)
     quiet_reasked: bool = False     # #70: a too-quiet "yes" has already been re-asked once
+    parts: Tuple[str, ...] = ()     # #77: a compound utterance asked about up front; a yes runs all of it
+    confirm_parts: Tuple[int, ...] = ()     # #77: the parts whose MEDIUM risk that yes approves
 
 
 class _ConfirmedChooser:
@@ -550,11 +568,18 @@ class ComputerControlRuntime:
         sub_commands = normalize_conversational_intent(utterance)
         if not sub_commands:
             sub_commands = [utterance]
+        if len(sub_commands) > 1:                               # DECISIONS.md #77: check every part first
+            checked = self._compound_precheck(sub_commands)
+            if checked is not None:
+                return self._done(checked, started)
+        return self._done(self._run_parts(sub_commands), started)
 
+    def _run_parts(self, sub_commands: List[str], confirmed: Sequence[int] = ()) -> Dict[str, Any]:
+        """Runs the parts in order; #77: a part that does not finish (asks, is refused, fails) stops the rest."""
         results = []
         try:
-            for cmd in sub_commands:
-                res = self._run_single_command(cmd, started=time.monotonic())
+            for i, cmd in enumerate(sub_commands, 1):
+                res = self._run_single_command(cmd, started=time.monotonic(), risk_confirmed=i in confirmed)
                 results.append(res)
                 if isinstance(res, dict):                       # opt-in only (DECISIONS.md #28): codes, no text
                     debug_transcripts.record(
@@ -563,11 +588,13 @@ class ComputerControlRuntime:
                         ask_reason=reason_code(res.get("ask_reason")) if res.get("ask_reason") else None,
                         actions=[f"{a.get('op')}:{a.get('status')}:{a.get('verification')}"
                                  for a in res.get("actions") or [] if isinstance(a, dict)])
+                if len(sub_commands) > 1 and not _finished(res):
+                    break
         finally:
             self.reset_session()
 
         if len(results) == 1:
-            return self._done(results[0], started)
+            return results[0]
 
         all_actions = []
         last_status = "SESSION_ENDED"
@@ -600,7 +627,68 @@ class ComputerControlRuntime:
             "audit_failures": total_audit_failures,
             "sub_commands": sub_commands,
         }
-        return self._done(combined, started)
+        return combined
+
+    def _installed(self) -> List[AppRef]:
+        try:
+            return [AppRef(bundle_id=a.bundle_id, name=a.name) for a in self.worker.installed_apps()] \
+                if hasattr(self.worker, "installed_apps") else []
+        except Exception:
+            return []
+
+    def _compound_precheck(self, parts: List[str]) -> Optional[Dict[str, Any]]:
+        """DECISIONS.md #77: every part is checked before any runs. A refused part refuses the whole utterance; MEDIUM
+        parts are asked about once, up front. None = nothing to refuse or ask: run the parts. Reads the screen once,
+        acts on nothing. A part whose control is not on screen yet is left to run time (an earlier part may open it)."""
+        from services.computer_control.chooser_boundary import choose
+        installed = self._installed()
+
+        def refused(i: int, code: str) -> Dict[str, Any]:
+            print(f"1 COMPOUND_REFUSED part={i} reason={code}", flush=True)
+            return {"status": "COMPOUND_REFUSED", "stop_reason": f"COMPOUND_REFUSED:{code}", "actions": [],
+                    "sub_commands": parts}
+
+        commands = [normalize_voice_transcript(p)[1] or p for p in parts]
+        for i, cmd in enumerate(commands, 1):                   # 1. the grammar, on the words alone
+            fp = classify(cmd, installed_apps=installed)
+            if fp is None and not _CLICK_COMMAND.match(cmd):
+                return refused(i, "NOT_A_COMMAND")
+            if fp is not None and fp.kind == "STOP":
+                return refused(i, "STOP_IN_COMPOUND")
+            reason = str((fp.decision or {}).get("reason") or "") if fp is not None and fp.kind == "DECISION" else ""
+            if (fp.decision or {}).get("status") == "BLOCKED" and _TEXT_REFUSAL.search(reason):
+                return refused(i, reason)
+        pre = self._observe(frontmost=True)                     # 2. the chooser and the gate, on the screen now
+        if pre.status != "OK" or pre.observation is None:
+            return refused(0, "PRECHECK_OBSERVE_FAILED")
+        obs = pre.observation
+        confirms = []
+        for i, cmd in enumerate(commands, 1):
+            d = choose(cmd, obs, installed_apps=installed).decision
+            if isinstance(d, BlockedDecision) and d.reason not in _LEFT_TO_RUN_TIME:
+                return refused(i, d.reason)
+            if not isinstance(d, ValidatedAction):
+                continue
+            t = next((x for x in obs.targets if x.index == d.target_index), None) if d.target_index is not None else None
+            rt = ResolvedTarget(target=t, method=ResolutionMethod.ORDINAL, obs_id=obs.obs_id) if t is not None else None
+            allowed = derive_allowed_apps(cmd, obs.frontmost, obs.running_apps, installed_apps=installed) or \
+                frozenset({obs.app.bundle_id})
+            g = evaluate(context_for(d.op, d.args, rt, obs, allowed))
+            if g.outcome is GateOutcome.BLOCK:
+                return refused(i, g.reason)
+            if g.outcome is GateOutcome.ASK and g.reason.startswith(CONFIRM_PREFIX) and t is not None:
+                confirms.append((i, f"click {_spoken_text(t.label or control_name(t), 60)}"))
+        if not confirms:
+            return None
+        print(f"1 COMPOUND_CONFIRM parts={len(parts)} confirm={len(confirms)}", flush=True)
+        question = f"That has {len(parts)} steps, including {' and '.join(w for _, w in confirms)}. " \
+                   f"Do you want me to do all of it?"
+        self.pending = PendingClick(app="", name="", role="compound", display="", reason="CONFIRM_COMPOUND",
+                                    expires_at=self.clock.now() + CONFIRM_TTL_S, risk_confirm=True,
+                                    parts=tuple(parts), confirm_parts=tuple(i for i, _ in confirms))
+        return {"status": "SESSION_ENDED", "final_state": "ASKING", "ask_reason": "CONFIRM_COMPOUND",
+                "stop_reason": "CHOOSER_ASK:CONFIRM_COMPOUND", "actions": [], "confirm_question": question,
+                "sub_commands": parts}
 
     def start_confirm_window(self) -> None:
         """DECISIONS.md #51: the question has finished playing, so the 15 s answer window starts now."""
@@ -655,6 +743,8 @@ class ComputerControlRuntime:
         ok, reasons = self.identity()
         if not ok:
             return {"status": "IDENTITY_NOT_VERIFIED", "reasons": reasons}
+        if pending.parts:                                       # DECISIONS.md #77: the whole compound utterance
+            return self._run_parts(list(pending.parts), confirmed=pending.confirm_parts)
         if pending.op in (Op.ACTIVATE_APP, Op.QUIT_APP):       # DECISIONS.md #69: the original verb, the real name
             verb = "quit" if pending.op is Op.QUIT_APP else "open"
             return self._run_single_command(f"{verb} {pending.display}", started=time.monotonic())
@@ -664,7 +754,7 @@ class ComputerControlRuntime:
         return self._session(f"click {pending.display}", pre.observation, pending.app, [], _ConfirmedChooser(pending),
                              risk_confirmed=pending.risk_confirm)
 
-    def _run_single_command(self, utterance: str, started: float) -> Dict[str, Any]:
+    def _run_single_command(self, utterance: str, started: float, risk_confirmed: bool = False) -> Dict[str, Any]:
         raw_transcript, norm_text = normalize_voice_transcript(utterance)
         cmd_text = norm_text if norm_text else utterance
         installed = []
@@ -730,7 +820,8 @@ class ComputerControlRuntime:
             def choose(self, u, o, recent=(), step=1, allowed_apps=()):
                 return chooser.choose(u, o, recent=recent, step=step, allowed_apps=allowed_apps, installed_apps=installed)
 
-        summary = self._session(cmd_text, obs0, observe_bundle, installed, _InstalledChooser())
+        summary = self._session(cmd_text, obs0, observe_bundle, installed, _InstalledChooser(),
+                                risk_confirmed=risk_confirmed)                 # #77: approved up front
         if summary.get("ask_reason") == "CONFIRM_TARGET":       # DECISIONS.md #50: remember what was proposed
             proposal = proposal_for(cmd_text, build_input(cmd_text, obs0))
             if proposal is not None:
