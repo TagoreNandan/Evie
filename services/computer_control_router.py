@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 from dataclasses import dataclass, replace
 
-from services.computer_control.chooser import AppRef, ChooserInput, build_input
+from services.computer_control.chooser import AppRef, AskDecision, ChooserInput, build_input
 from services.computer_control.chooser_boundary import ChooserOutcome, FastPathChooser, _checked, validate_output
 from services.computer_control.fast_path import (_TEXT, FastPathResult, _name, _targets_for, app_proposal_for,
                                                  control_name, fast_path, proposal_for)
@@ -451,6 +451,16 @@ def _confirm_answer(code: str) -> None:
     print(f"1 CONFIRM_ANSWER {code}", flush=True)
 
 
+def _provider_proposal(cmd_text: str, obs):
+    """DECISIONS.md #76: the target the provider proposed for this utterance in this observation (deterministic)."""
+    from services.computer_control.chooser_boundary import choose
+    out = choose(cmd_text, obs)
+    d = out.decision
+    if out.source != "provider" or not isinstance(d, AskDecision) or d.reason != "CONFIRM_TARGET" or not d.candidates:
+        return None
+    return next((t for t in obs.targets if t.index == d.candidates[0]), None)
+
+
 @dataclass(frozen=True)
 class PendingClick:
     """A click Evie proposed ("Did you mean four?", #50) or a MEDIUM action it asked about ("Do you want me to click
@@ -728,6 +738,12 @@ class ComputerControlRuntime:
                                             display=proposal.display, reason=proposal.reason,
                                             expires_at=self.clock.now() + CONFIRM_TTL_S)
                 summary["confirm_question"] = f"Did you mean {proposal.display}?"
+            else:                                               # DECISIONS.md #76: the provider's proposal
+                t = _provider_proposal(cmd_text, obs0)
+                if t is not None:
+                    self.pending = PendingClick(app=observe_bundle, name=_name(t), role=t.role, display=t.label,
+                                                reason="PROVIDER", expires_at=self.clock.now() + CONFIRM_TTL_S)
+                    summary["confirm_question"] = f"Did you mean {t.label}?"
         if summary.get("ask_reason") == "CONFIRM_APP":          # DECISIONS.md #69: remember the app proposed
             app_proposal = app_proposal_for(cmd_text, build_input(cmd_text, obs0).running_apps, installed)
             if app_proposal is not None:

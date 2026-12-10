@@ -203,7 +203,21 @@ def choose(utterance: str, observation: Observation, *, allowed_apps: Sequence[s
     checked = validate_provider_output(raw, chooser_input, observation)
     if not checked.ok:
         return _blocked("provider", checked.error or "INVALID")
-    return _hardened("provider", chooser_input, checked.decision, observation=observation)
+    return _proposal_only(_hardened("provider", chooser_input, checked.decision, observation=observation),
+                          chooser_input)
+
+
+def _proposal_only(outcome: ChooserOutcome, chooser_input: ChooserInput) -> ChooserOutcome:
+    """DECISIONS.md #76: a provider never acts. A click it picked becomes "Did you mean <label>?" (CONFIRM_TARGET, acted
+    on only after a push-to-talk "yes", #50); any other action is refused (PROVIDER_PROPOSE_ONLY)."""
+    d = outcome.decision
+    if not isinstance(d, ValidatedAction):
+        return outcome
+    t = chooser_input.targets[d.target_index] if d.target_index is not None else None
+    if d.op in (Op.CLICK_ELEMENT, Op.PRESS) and t is not None and t.label and Op.CLICK_ELEMENT.value in t.ops:
+        ask = AskDecision(question=f"Did you mean {t.label}?", reason="CONFIRM_TARGET", candidates=(t.index,))
+        return outcome.model_copy(update={"decision": ask})
+    return outcome.model_copy(update={"decision": BlockedDecision(reason="PROVIDER_PROPOSE_ONLY")})
 
 
 class FastPathChooser:

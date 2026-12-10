@@ -1561,3 +1561,21 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   **25/124**, P4 menu 4/73, 1 false action (row 116, compound split), 7 wrong actions (6 from the provider selector's
   tier-1 word-overlap clicks), 8 refused for another reason. Gate coverage of menu titles in the same file.
 - **Status:** PROPOSED (steps 3-5 not approved). Steps 1-2 are read-only tools and docs.
+
+### 76. The fallback provider (UniversalActionSelector → semantic_grounder) only proposes
+
+- **Cause:** #75 step 2: on `choose()` the selector clicked word-overlap matches at tier 1 ("go to the next week" →
+  "Week", "new calendar" → "Calendar"), against #50/#18 (fuzzy matches are proposed, never acted on). On the router path
+  no v1-v3 benchmark phrase reached it (208 phrases, 0 selector calls, fakes), so this is a guard; the path is
+  reachable in code (`FastPathChooser` → `choose(provider=None)`) when the fast path declines a step.
+- **Owner ruling (10 Dec), implemented:** `chooser_boundary._proposal_only` after hardening of every provider decision:
+  a click/press on a labelled target that supports `click_element` becomes `CONFIRM_TARGET` "Did you mean <label>?"
+  (candidates = that index); any other provider action is `BLOCKED PROVIDER_PROPOSE_ONLY`. The router remembers a
+  provider proposal (`_provider_proposal`, re-derived from the same observation) as a `PendingClick` (reason
+  `PROVIDER`), so a push-to-talk "yes" clicks it through `_ConfirmedChooser`, the gate and audit as for #50.
+- **Expectation changes (were: the provider's action accepted):** `test_valid_provider_output_is_accepted` → proposal
+  on index 3; `test_gate_still_blocks_activation_outside_the_allowed_scope` → BLOCKED `PROVIDER_PROPOSE_ONLY` before
+  the gate (was ASK `OUTSIDE_ALLOWED_APPS`; nothing ran either way); `test_12_..._selector_step2`, `test_3_...`,
+  `test_10_...` → proposal on index 0; `test_4_novel_request_text_field` → `PROVIDER_PROPOSE_ONLY` (was set_text).
+- **Tests:** `tests/test_selector_propose_only.py` (10; 8 failed on the old code, 2 fast-path guards passed). Suite 2849.
+- **Status:** IMPLEMENTED and TESTED; not run live.

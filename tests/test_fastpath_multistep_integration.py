@@ -301,9 +301,8 @@ def test_12_production_boundary_fastpath_step1_selector_step2():
 
     rec1 = (RecentAction(step=1, op=Op.CLICK_ELEMENT, status="SUCCESS"),)
 
-    # Step 2: FastPath returns NO_MATCH for "use the control that adds these numbers", invokes UniversalActionSelector fallback!
+    # Step 2: FastPath returns NO_MATCH for "use the control that adds these numbers", invokes UniversalActionSelector
+    # fallback. #76 (was: a click on index 0): the selector only proposes it.
     out2 = choose(utterance, obs2, recent=rec1, step=2)
     assert out2.source == "provider"
-    assert isinstance(out2.decision, ValidatedAction)
-    assert out2.decision.op is Op.CLICK_ELEMENT
-    assert out2.decision.target_index == 0
+    assert out2.decision.reason == "CONFIRM_TARGET" and out2.decision.candidates == (0,)

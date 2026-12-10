@@ -11,6 +11,7 @@ from services.computer_control.chooser import AskDecision, BlockedDecision, Vali
 from services.computer_control.chooser_boundary import choose, validate_provider_output
 from services.computer_control.gate import DEFAULT_POLICY, context_for, evaluate
 from services.computer_control.models import (
+    ClickElementArgs,
     AppIdentity,
     Frame,
     GateOutcome,
@@ -100,9 +101,8 @@ def test_3_novel_natural_language_fallback():
 
     outcome = choose("use the control that adds these numbers", obs)
     assert outcome.source == "provider"
-    assert isinstance(outcome.decision, ValidatedAction)
-    assert outcome.decision.op is Op.CLICK_ELEMENT
-    assert outcome.decision.target_index == 0
+    # #76 (was: a click on index 0): the selector only proposes it
+    assert outcome.decision.reason == "CONFIRM_TARGET" and outcome.decision.candidates == (0,)
 
 
 # 4. Novel request for a text field: "put Hello Evie into the message box"
@@ -112,12 +112,8 @@ def test_4_novel_request_text_field():
 
     outcome = choose("put Hello Evie into the message box", obs)
     assert outcome.source == "provider"
-    assert isinstance(outcome.decision, ValidatedAction)
-    assert outcome.decision.op is Op.SET_TEXT
-    assert outcome.decision.target_index == 0
-
-    start, end = outcome.decision.args.text_span
-    assert "put Hello Evie into the message box"[start:end] == "Hello Evie"
+    # #76 (was: set_text "Hello Evie" on index 0): a provider action that is not one click is refused
+    assert outcome.decision.reason == "PROVIDER_PROPOSE_ONLY"
 
 
 # 6. Unavailable capability: request requires unsupported action -> CANNOT_PROCEED
@@ -201,13 +197,12 @@ def test_10_zero_app_specific_logic_unseen_app():
 
     outcome = choose("use the control that adds these numbers", obs)
     assert outcome.source == "provider"
-    assert isinstance(outcome.decision, ValidatedAction)
-    assert outcome.decision.op is Op.CLICK_ELEMENT
-    assert outcome.decision.target_index == 0
+    # #76 (was: a click on index 0): the selector only proposes it; the confirmed click still passes the gate
+    assert outcome.decision.reason == "CONFIRM_TARGET" and outcome.decision.candidates == (0,)
 
-    # Verify safety gate passes on validated target
+    # Verify safety gate passes on the proposed target
     target_obj = obs.targets[0]
     resolved = ResolvedTarget(target=target_obj, method=ResolutionMethod.EXACT, obs_id="obs-unseen-1")
-    gate_ctx = context_for(Op.CLICK_ELEMENT, outcome.decision.args, resolved, obs, frozenset({"com.company.UnseenAppFixture"}))
+    gate_ctx = context_for(Op.CLICK_ELEMENT, ClickElementArgs(), resolved, obs, frozenset({"com.company.UnseenAppFixture"}))
     gate = evaluate(gate_ctx, DEFAULT_POLICY)
     assert gate.outcome is GateOutcome.ALLOW

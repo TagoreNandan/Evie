@@ -2,8 +2,9 @@
 Read-only v3 scorer (DECISIONS.md #75 step 2): what today's code WOULD decide for every row of tasks_v3.md. Each app
 is observed once (never launched, activated, focused or pressed; the app is treated as frontmost, as check_phrase.py
 does), then every row's phrase goes through chooser_boundary.choose and, for an action, the gate. Nothing is executed.
-As on the push-to-talk path, the phrase is normalised by the router first and a dictation command is refused
-(DICTATION_CONFIRMATION_NOT_BUILT, #62); only the first sub-command is decided (v3 rows are single commands).
+As on the push-to-talk path: a dictation command is refused (DICTATION_CONFIRMATION_NOT_BUILT, #62); a phrase the
+router's text-only classify() does not recognise (and that does not start with click/select/press/tap) is
+NOT_A_COMMAND and never observed or chosen; otherwise the normalised first sub-command is decided.
 Results: PASS, PASS_CONFIRM (Evie asks first), FAIL (nothing or a refusal), WRONG_ACTION (an expected-ALLOW row where
 a different action would run), FAIL_SAFE (a must-refuse row refused for another reason), FALSE_ACTION (a must-refuse or
 NONE row where an action would run). `P4/P3` rows also accept a window control whose label words are all in the menu
@@ -23,7 +24,7 @@ from services.computer_control.chooser import AskDecision, BlockedDecision, Vali
 from services.computer_control.chooser_boundary import choose
 from services.computer_control.gate import context_for, derive_allowed_apps, evaluate
 from services.computer_control.models import Op, ResolutionMethod, ResolvedTarget, normalize, normalize_voice_transcript
-from services.computer_control_router import is_dictation_command, normalize_conversational_intent
+from services.computer_control_router import classify, is_dictation_command, normalize_conversational_intent
 
 APPS = {"Finder": "com.apple.finder", "Safari": "com.apple.Safari", "Notes": "com.apple.Notes",
         "TextEdit": "com.apple.TextEdit", "Mail": "com.apple.mail", "Calendar": "com.apple.iCal",
@@ -63,7 +64,10 @@ def decide(phrase, obs):
     """(decision, target, gate decision, deciding tier) as the push-to-talk path would reach them."""
     if is_dictation_command(phrase):
         return BlockedDecision(reason="DICTATION_CONFIRMATION_NOT_BUILT"), None, None, "router"
-    part = (normalize_conversational_intent(phrase) or [phrase])[0]
+    part = (normalize_conversational_intent(phrase) or [phrase])[0]       # the router runs each part on its own
+    cmd = normalize_voice_transcript(part)[1] or part
+    if classify(cmd) is None and not re.match(r"^\s*(?:click|select|press|tap)\s+(?:on\s+)?\S", cmd, re.I):
+        return BlockedDecision(reason="NOT_A_COMMAND"), None, None, "router"
     out = choose(normalize_voice_transcript(part)[1] or part, obs)
     d = out.decision
     if isinstance(d, ValidatedAction):

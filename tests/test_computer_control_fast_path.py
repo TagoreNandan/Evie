@@ -265,7 +265,8 @@ def test_valid_provider_output_is_accepted():
     o = obs(obs_id="obs-9")
     raw = {"status": "ACTION", "op": "press", "target_index": 3, "obs_id": "obs-9"}
     out = pick("do the alignment thing", o, provider=FakeProvider(raw))
-    assert out.source == "provider" and action(out).target_index == 3
+    # #76 (was: accepted as an action on index 3): a provider's valid click is only proposed
+    assert out.source == "provider" and out.decision.reason == "CONFIRM_TARGET" and out.decision.candidates == (3,)
 
 
 @pytest.mark.parametrize("raw, error", [

@@ -233,11 +233,12 @@ def test_gate_still_blocks_a_secure_field(spy):
 
 
 def test_gate_still_blocks_activation_outside_the_allowed_scope():
-    """The utterance never names Safari, so Safari is not in scope even if a chooser proposes it (gate: ASK)."""
+    """The utterance never names Safari. #76 (was: reached the gate, ASK OUTSIDE_ALLOWED_APPS): a provider's
+    activate_app is refused before the gate (PROVIDER_PROPOSE_ONLY); nothing runs either way."""
     raw = lambda obs: {"status": "ACTION", "op": "activate_app", "args": {"bundle_id": SAFARI.bundle_id}}
     result, world, _ = run("bring up my browser thing", chooser=ProviderChooser(raw))
-    assert (result.final_state, result.ask_reason) == (S.ASKING, "OUTSIDE_ALLOWED_APPS")
-    assert "GATE" in kinds(result) and world.acts() == []
+    assert result.final_state is S.BLOCKED and "PROVIDER_PROPOSE_ONLY" in (result.stop_reason or "")
+    assert world.acts() == []
 
 
 def test_gate_still_blocks_restricted_apps():
