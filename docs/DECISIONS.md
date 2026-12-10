@@ -1270,3 +1270,19 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
 - **Status:** **LIVE-VALIDATED** (owner's live check, 10 Dec, row 1485): "paste" into the EvieBench note,
   `paste_clipboard` SUCCESS; the Notes look took 1.8 s, `caps=-` (run 2: 6.4-8.4 s, `caps=time`, refused). The label hash
   is on the row's target summary.
+
+### 67. Every push-to-talk utterance logs its input level
+
+- **Cause:** task 4's first attempt missed in every session (rows 1390, 1391, 1436), each the session's first
+  utterance. Whisper decodes each utterance independently (`no_context=True`, fixed prompt), so the open question is
+  the audio itself (e.g. the microphone level settling after the session opens it). Task 5 stays unchanged for run 3;
+  its rephrase is deferred to a v2 task list (owner).
+- **Owner ruling, implemented:** before each decode, `VoiceInput` logs
+  `STT_LEVEL n=<utterance number in this session> rms_dbfs=<x> peak_dbfs=<y> audio_ms=<z>` (`input_level`: RMS and
+  peak of the int16 audio in dBFS, 0.1 dB, floor -120.0 for silence or no audio; `n` restarts when a session opens).
+  Numbers only, never audio or words; logged also when the decode then fails or is refused. `run3_sheet.md`'s
+  paste-back includes it.
+- **Tests:** `tests/test_stt_level.py` (9: known sine levels, silence floor, rounding, one line before `STT OK`, `n`
+  per session, a failed decode still logged, no words). The file does not import on the previous code. Suite 2739
+  passed (was 2730).
+- **Status:** IMPLEMENTED and TESTED; not run live.

@@ -5,10 +5,11 @@ command path the browser used (identity check, router, gate, audit). Prints code
 Dictation ("type ...") is refused here until its read-back confirmation exists (DECISIONS.md #20 (3), #33):
 a mis-heard dictation would be typed verbatim.
 """
+import math
 import resource
 import threading
 import time
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from services import debug_transcripts
 from services.computer_control.fast_path import _TEXT
@@ -25,6 +26,22 @@ def _daemon_timer(seconds: float, fn: Callable[[], None]) -> threading.Timer:
     timer = threading.Timer(seconds, fn)
     timer.daemon = True
     return timer
+
+
+LEVEL_FLOOR_DBFS = -120.0     # DECISIONS.md #67: silence (or no audio) is reported as this, never -inf
+
+
+def input_level(audio) -> Tuple[float, float]:
+    """(rms_dbfs, peak_dbfs) of int16 audio, rounded to 0.1 dB; numbers only, never the audio."""
+    import numpy as np
+    x = np.asarray(audio, dtype=np.float64)
+    if x.size == 0:
+        return LEVEL_FLOOR_DBFS, LEVEL_FLOOR_DBFS
+    rms, peak = float(np.sqrt(np.mean(x * x))) / 32768.0, float(np.max(np.abs(x))) / 32768.0
+
+    def dbfs(v: float) -> float:
+        return round(max(LEVEL_FLOOR_DBFS, 20.0 * math.log10(v)) if v > 0 else LEVEL_FLOOR_DBFS, 1)
+    return dbfs(rms), dbfs(peak)
 
 
 def peak_rss_mb() -> int:
@@ -56,6 +73,7 @@ class VoiceInput:
         self._lock = threading.Lock()
         self._ticker: Optional[threading.Thread] = None
         self._open = False
+        self._utterances = 0                               # DECISIONS.md #67: n= on STT_LEVEL, per session
 
     # --- session lifetime (DECISIONS.md #30: the microphone is open for the whole session) ---
 
@@ -68,6 +86,7 @@ class VoiceInput:
             self.mic.close()
             return code
         self._open = True
+        self._utterances = 0
         self.panel.idle(idle_text(self.ptt.mode))
         self._ticker = threading.Thread(target=self._tick_loop, daemon=True)
         self._ticker.start()
@@ -129,6 +148,10 @@ class VoiceInput:
     def _process(self, audio) -> None:
         ran_command, spoken = False, None
         try:
+            self._utterances += 1
+            rms, peak = input_level(audio)                 # DECISIONS.md #67: numbers only, before decoding
+            self._emit(f"STT_LEVEL n={self._utterances} rms_dbfs={rms:.1f} peak_dbfs={peak:.1f} "
+                       f"audio_ms={round(len(audio) / 16)}")
             result = self.engine.transcribe(audio)
             self._emit(f"STT {result.code or 'OK'} audio_ms={result.audio_ms} decode_ms={result.decode_ms} "
                        f"peak_rss_mb={peak_rss_mb()}")

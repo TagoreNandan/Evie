@@ -12,7 +12,8 @@ This sheet only re-orders them by app to cut setup switching. Same order as runs
 - **Task 4:** press Escape to close the tab overview before task 5 (run 2's 1439 was said with it still open).
 - **Task 10:** hide Safari's sidebar after task 6 (View → Hide Sidebar): with it showing, "scroll down" asked "which
   one?" twice in run 2.
-- Code since run 2: #66 (Notes reads complete, label hash on audited targets).
+- Code since run 2: #66 (Notes reads complete, label hash on audited targets), #67 (`STT_LEVEL n= rms_dbfs=
+  peak_dbfs= audio_ms=` before each decode: shows whether a session's first utterance, task 4, is quieter).
 - Task 5 keeps "click reload this page" (whisper dropped "click" in both runs); a rephrase is proposed, not adopted.
 
 Rules for every task (`tasks_v1.md` protocol): push-to-talk only (hold Control+Option+E); say the phrase **once**;
@@ -109,7 +110,7 @@ Hide the Claude desktop app (⌘H) first.
 ## Paste-back (after the last task)
 
 ```bash
-read BS BO BV BT < ~/evie_bench_base3.txt; { echo "== audit rows after $BS"; sqlite3 -readonly ~/.evie/evie.db "SELECT id, time(created_at,'localtime'), coalesce(op,'-'), status, coalesce(reason_code,''), coalesce(verification,''), candidate_count, coalesce(json_extract(target_summary,'\$.app_bundle_id'),'-'), coalesce(json_extract(target_summary,'\$.role'),'-'), coalesce(json_extract(target_summary,'\$.label_hash'),'-'), coalesce(round(latency_ms),'') FROM computer_control_steps WHERE id > $BS ORDER BY id"; echo "== voice_command_log rows after $BV (must be 0, ruling #37)"; sqlite3 -readonly ~/Desktop/Evie/evie.db "SELECT count(*) FROM voice_command_log WHERE id > $BV"; echo "== service.out after line $BO"; tail -n +$((BO+1)) ~/.evie/service.out | grep -n -E "PARSED|REFUSED|FRONTMOST|OBSERVE_TIMING|POST_ACTION|CONFIRM_ANSWER|PTT_|^STT|COMMAND_|SAY|WORKING|CANDIDATES"; echo "== speech and sounds (system log)"; /usr/bin/log show --start "$BT" --predicate 'process == "say" OR process == "afplay"' --style compact 2>/dev/null | awk '$4 ~ /^(say|afplay)\[/ {split($4,a,"[\\[:]"); k=a[1]" "a[2]; if(!(k in f)){f[k]=$2; o[++n]=k}; l[k]=$2} END {for(i=1;i<=n;i++) print f[o[i]], l[o[i]], o[i]}'; } 2>&1 | tee ~/evie_bench_run3.txt
+read BS BO BV BT < ~/evie_bench_base3.txt; { echo "== audit rows after $BS"; sqlite3 -readonly ~/.evie/evie.db "SELECT id, time(created_at,'localtime'), coalesce(op,'-'), status, coalesce(reason_code,''), coalesce(verification,''), candidate_count, coalesce(json_extract(target_summary,'\$.app_bundle_id'),'-'), coalesce(json_extract(target_summary,'\$.role'),'-'), coalesce(json_extract(target_summary,'\$.label_hash'),'-'), coalesce(round(latency_ms),'') FROM computer_control_steps WHERE id > $BS ORDER BY id"; echo "== voice_command_log rows after $BV (must be 0, ruling #37)"; sqlite3 -readonly ~/Desktop/Evie/evie.db "SELECT count(*) FROM voice_command_log WHERE id > $BV"; echo "== service.out after line $BO"; tail -n +$((BO+1)) ~/.evie/service.out | grep -n -E "STT_LEVEL|PARSED|REFUSED|FRONTMOST|OBSERVE_TIMING|POST_ACTION|CONFIRM_ANSWER|PTT_|^STT|COMMAND_|SAY|WORKING|CANDIDATES"; echo "== speech and sounds (system log)"; /usr/bin/log show --start "$BT" --predicate 'process == "say" OR process == "afplay"' --style compact 2>/dev/null | awk '$4 ~ /^(say|afplay)\[/ {split($4,a,"[\\[:]"); k=a[1]" "a[2]; if(!(k in f)){f[k]=$2; o[++n]=k}; l[k]=$2} END {for(i=1;i<=n;i++) print f[o[i]], l[o[i]], o[i]}'; } 2>&1 | tee ~/evie_bench_run3.txt
 ```
 
 Codes, counts and times only (no transcripts, no labels). Saved to `~/evie_bench_run3.txt`. The run is VOID if the
