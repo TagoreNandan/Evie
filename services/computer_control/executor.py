@@ -70,6 +70,7 @@ from services.computer_control.verification import (
     FocusVerifier,
     SelectionVerifier,
     MenuItemVerifier,
+    MenuPressVerifier,
     StateConditionVerifier,
     QuitAppVerifier,
     CloseWindowVerifier,
@@ -104,6 +105,7 @@ AX_ACTION_UNSUPPORTED = -25205
 MAX_OBSERVATION_AGE_S = 60.0
 SETTLE_POLL_S = 0.1
 SETTLE_MAX_S = 1.5
+MENU_VERIFY_AT_S = (0.15, 0.4, 0.8)      # DECISIONS.md #78: re-reads after a menu-bar press; stop at the first signal
 
 
 class ActionBackend(Protocol):
@@ -303,8 +305,7 @@ def execute_action(request: ActionRequest, *, utterance: str, allowed_apps: Froz
                         "identifier": target.identifier, "enabled": target.enabled}
             _check(live == observed, ActionStatus.STALE, "MENU_ITEM_CHANGED")
             evidence["menu_depth"] = len(target.menu_path)
-            return _run(_menu_item_select, request, element, None, handles, None, backend, evidence, base, reobserve,
-                        cache, clock, sleep, now)
+            return _run_menu_press(element, backend, evidence, base, request, reobserve, cache, clock, sleep, now)
 
         # --- live re-validation of the exact observed element and its window ---
         element = handles.targets[target.index]
@@ -408,6 +409,57 @@ def _run(runner, request, element, window, handles, text, backend, evidence, bas
                                      fingerprint_changed=changed, evidence=_capped(evidence), reason=f"AX_ERROR:{err}",
                                      **common), new_cache
     evidence.update({k: v for k, v in outcome.evidence.items() if k not in evidence})
+    return ActionResult.executed(execution=ExecutionStatus.EXECUTED, verification=outcome.status,
+                                 fingerprint_changed=changed, evidence=_capped(evidence), verified_at=now(),
+                                 reason=None if outcome.status is VerificationStatus.VERIFIED else outcome.reason,
+                                 **common), new_cache
+
+
+def _menu_state(backend, element) -> Optional[Tuple]:
+    """DECISIONS.md #78: a menu item's (title, enabled, checkmark), or None when it cannot be read."""
+    err, live = backend.revalidate(element)
+    if err != 0:
+        return None
+    err, names = backend.attribute_names(element)
+    mark = None
+    if err == 0 and "AXMenuItemMarkChar" in names:
+        err, value = backend.copy(element, "AXMenuItemMarkChar")
+        mark = value if err == 0 else None
+    return live.get("label"), live.get("enabled"), mark
+
+
+def _run_menu_press(element, backend, evidence, base, request, reobserve, cache, clock, sleep,
+                    now) -> Tuple[ActionResult, Optional[ObservationCache]]:
+    """DECISIONS.md #78: ONE press of a menu-bar item, then re-read the item and the window tree at MENU_VERIFY_AT_S
+    until a signal. No signal is NOT_VERIFIABLE (never FAILED) and the item is never pressed again."""
+    before = _menu_state(backend, element)
+    executed_start = now()
+    t0 = clock()
+    err = backend.perform_press(element)
+    latency_ms = round((clock() - t0) * 1000, 1)
+    common = dict(**base, mechanism="ax.menu_item_press", executed_start=executed_start, executed_end=now(),
+                  latency_ms=latency_ms, ax_error=err, state_layers=get_definition(request.op).state_layers)
+    if err != 0:
+        refreshed = reobserve(cache.observation.app.pid)
+        new_cache = ObservationCache(*refreshed, taken_monotonic=clock()) if refreshed else None
+        evidence["obs_after"] = refreshed[0].obs_id if refreshed else None
+        return ActionResult.executed(execution=ExecutionStatus.ERROR, verification=VerificationStatus.NOT_APPLICABLE,
+                                     fingerprint_changed=False, evidence=_capped(evidence), reason=f"AX_ERROR:{err}",
+                                     **common), new_cache
+    refreshed, reads = None, 0
+    for at in MENU_VERIFY_AT_S:
+        sleep(max(0.0, at - (clock() - t0)))
+        item_after = _menu_state(backend, element)
+        refreshed = reobserve(cache.observation.app.pid)            # rule 4: a fresh observation either way
+        reads += 1
+        outcome = MenuPressVerifier().verify(before, item_after, cache.observation,
+                                             refreshed[0] if refreshed else None)
+        if outcome.status is VerificationStatus.VERIFIED:
+            break
+    new_cache = ObservationCache(*refreshed, taken_monotonic=clock()) if refreshed else None
+    changed = refreshed is not None and refreshed[0].fingerprint != cache.observation.fingerprint
+    evidence.update(obs_after=refreshed[0].obs_id if refreshed else None, verifier=outcome.reason, ui_changed=changed,
+                    state_changed=outcome.status is VerificationStatus.VERIFIED, menu_verify_reads=reads)
     return ActionResult.executed(execution=ExecutionStatus.EXECUTED, verification=outcome.status,
                                  fingerprint_changed=changed, evidence=_capped(evidence), verified_at=now(),
                                  reason=None if outcome.status is VerificationStatus.VERIFIED else outcome.reason,

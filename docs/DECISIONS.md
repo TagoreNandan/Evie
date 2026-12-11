@@ -1971,4 +1971,35 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
 - **Not in #78 (separate findings from the run, for the owner):** `CONFIRM_ANSWER dropped` for answers with extra
   words ("Yes, yes."); 2 presses after a parsed "yes" on rows the sheet said to answer "no" (74, 86); 11/75
   `STT_TIMEOUT`; row 80 (known issue, #75d).
-- **Status:** PROPOSED. No code until the owner approves.
+- **Status:** PROPOSED. No code until the owner approves. (Superseded below.)
+- **Owner ruling (11 Dec): approved.** Tests first, then code, rebuild, restart.
+- **Tests first:** `tests/test_menu_press_verification.py` (9, executor with a fake app tree: tests 1-9 above) and 2 in
+  `tests/test_menu_vocabulary.py` (10, and 11 with 2 cases). Before the code: **10 failed**, and they reproduced the
+  live bug (`FAILED NO_OBSERVED_CHANGE` for a checkmark, window and no-signal press). The title flip passed only
+  by accident, with the wrong reason. Test 9 (AX error) and the "Done." case of 11 passed: they guard existing
+  behaviour.
+- **One departure from the proposal, corrected in test 10 before the code:** item 5 said the session ends
+  `DONE_UNVERIFIED`. The orchestrator's existing rule (`run_command`) halts after any non-SUCCESS result, so a
+  NOT_VERIFIABLE press ends `STOPPED_AFTER_NOT_VERIFIABLE` (final state BLOCKED). Kept as is: it is the stricter
+  existing rule and is what guarantees no second press. The reply therefore keys on the action's status, not the
+  session's final state.
+- **Implemented:**
+  - `verification.MenuPressVerifier`: item title / checkmark / enabled changed → VERIFIED (`MENU_TITLE_CHANGED`,
+    `MENU_MARK_CHANGED`, `MENU_ENABLED_CHANGED`); else the window set (identity, main, focused) or the focused
+    window's fingerprint changed → VERIFIED (`WINDOW_SET_CHANGED`, `WINDOW_CHANGED`); else INCONCLUSIVE
+    `MENU_NO_SIGNAL` (→ NOT_VERIFIABLE). An unreadable item is no signal.
+  - `executor._run_menu_press` (menu-bar items only; `_menu_item_select` for a window-tree menu item is unchanged):
+    one `AXPress`; then at `MENU_VERIFY_AT_S = (0.15, 0.4, 0.8)` s after the press it re-reads the item
+    (`_menu_state`: identity + `AXMenuItemMarkChar` when the item lists it) and re-observes the app. It stops at the
+    first signal (`menu_verify_reads` in the evidence). An AX error is still FAILED.
+  - Minimized / full-screen are not window flags in the observation. A minimized window loses main/focus (window set)
+    and full screen flips the Enter/Exit title, so both are covered indirectly. Not measured.
+  - `reply_for`: an executed `menu_item_select` with status NOT_VERIFIABLE → "I pressed it, but I couldn't confirm it
+    worked."; verified → "Done." (unchanged).
+- **Cost:** up to 3 re-observations after a press with no signal (the live post-action look took about 340-360 ms
+  each in run 1). Not measured for #78.
+- **Tests:** suite **2952 passed** (was 2940).
+- **Rebuilt and restarted (11 Dec 17:04):** same identity and team; the bundled `executor.py`, `verification.py`,
+  `computer_control_router.py`, `menu_vocabulary.py` match the repo. `main.py` was not running; started detached
+  (`~/.evie/main.out`, 127.0.0.1:8000). Service relaunched (`EVIE_PTT_HOTKEY status=0`, in `service.err`).
+- **Status:** IMPLEMENTED and TESTED; not run live.

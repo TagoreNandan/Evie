@@ -332,3 +332,28 @@ def test_unavailable_speaks_audits_and_runs_nothing(tmp_path, capsys):
         assert [r[0] for r in conn.execute("SELECT reason_code FROM computer_control_steps")] == ["MENU_UNAVAILABLE"]
     rt.run("yes", source="ptt")
     assert worker.acts == []
+
+
+# --- #78: an executed menu press without a signal is NOT_VERIFIABLE; what Evie says (written before the code) ---
+
+def test_unverifiable_menu_press_ends_done_unverified_and_is_not_repeated(tmp_path):
+    import sqlite3
+    rt, worker, world = runtime(tmp_path)
+    world.outcomes = ["NOT_VERIFIABLE"]
+    out = rt.run("zoom out", source="ptt")
+    # (written as DONE_UNVERIFIED; the orchestrator's existing rule halts after any non-SUCCESS result, which is what
+    # keeps the press from being repeated: corrected before the code, see DECISIONS.md #78)
+    assert out["stop_reason"] == "STOPPED_AFTER_NOT_VERIFIABLE" and worker.acts == ["menu_item_select"]
+    with sqlite3.connect(str(tmp_path / "r.db")) as conn:
+        assert ("menu_item_select", "NOT_VERIFIABLE") in conn.execute(
+            "SELECT op, status FROM computer_control_steps").fetchall()
+
+
+@pytest.mark.parametrize("outcome, reply", [("SUCCESS", "Done."),
+                                            ("NOT_VERIFIABLE", "I pressed it, but I couldn't confirm it worked.")])
+def test_reply_for_menu_press(tmp_path, outcome, reply):
+    from services.computer_control_router import reply_for
+    rt, worker, world = runtime(tmp_path)
+    world.outcomes = [outcome]
+    out = rt.run("zoom out", source="ptt")
+    assert reply_for(out) == reply and reply_for(out) != "I didn't do that."

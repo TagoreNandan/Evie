@@ -181,6 +181,30 @@ class SelectionVerifier:
         return _result(VerificationStatus.INCONCLUSIVE, "SELECTION_MISMATCH")
 
 
+class MenuPressVerifier:
+    """DECISIONS.md #78: a menu-bar press is proven by the item's own menu state (title, enabled, checkmark, read on the
+    same element) or by the window tree (the window set; the focused window's targets). No signal is INCONCLUSIVE
+    (-> NOT_VERIFIABLE), never VERIFIED_NO_CHANGE: many commands change nothing that AX shows. An item that cannot be
+    re-read is no signal either way."""
+
+    def verify(self, item_before: Optional[Tuple], item_after: Optional[Tuple], obs_before: Observation,
+               obs_after: Optional[Observation]) -> VerificationResult:
+        if item_before is not None and item_after is not None:
+            for i, reason in ((0, "MENU_TITLE_CHANGED"), (2, "MENU_MARK_CHANGED"), (1, "MENU_ENABLED_CHANGED")):
+                if item_before[i] != item_after[i]:
+                    return _result(VerificationStatus.VERIFIED, reason)
+        if obs_after is not None:
+            def window_set(o):
+                return [[w.identity(), w.is_main, w.is_focused] for w in o.windows]
+            if window_set(obs_before) != window_set(obs_after):
+                return _result(VerificationStatus.VERIFIED, "WINDOW_SET_CHANGED")
+            focused = next((w for w in obs_before.windows if w.is_focused), None) or \
+                next((w for w in obs_before.windows if w.is_main), None)
+            if target_window_changed(obs_before, obs_after, focused):
+                return _result(VerificationStatus.VERIFIED, "WINDOW_CHANGED")
+        return _result(VerificationStatus.INCONCLUSIVE, "MENU_NO_SIGNAL")
+
+
 class MenuItemVerifier:
     def verify(self, before_fingerprint: str, after_fingerprint: str) -> VerificationResult:
         if before_fingerprint == after_fingerprint:

@@ -305,6 +305,9 @@ def reply_for(summary: Dict[str, Any]) -> str:
     reason = str(summary.get("reason") or summary.get("stop_reason") or "")
     if "TIMEOUT" in reason or "TIMEOUT" in str(status):
         return "TIMEOUT: Command execution timed out."
+    if any(a.get("op") == "menu_item_select" and a.get("status") == "NOT_VERIFIABLE"         # DECISIONS.md #78
+           for a in summary.get("actions") or () if isinstance(a, dict)):
+        return "I pressed it, but I couldn't confirm it worked."
     if status == "MENU_UNAVAILABLE" and summary.get("spoken_question"):       # #75d: names the disabled menu item
         return summary["spoken_question"]
     if status != "SESSION_ENDED":
