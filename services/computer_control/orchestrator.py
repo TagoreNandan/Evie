@@ -192,7 +192,7 @@ class Orchestrator:
                                    steps=tuple(self.steps),
                                    observations=tuple(self.observations), events=tuple(self.events))
 
-    def _fresh_observation(self, bundle_id: str) -> Optional[Observation]:
+    def _fresh_observation(self, bundle_id: str, offered: Optional[Observation] = None) -> Optional[Observation]:
         """A NEW observation accepted by the session, or None (session then terminal). Never reuses the old one.
         DECISIONS.md #55: re-observing for a settled UI stops after SETTLE_CAP_S in total (checked before each
         re-observation; one already in flight finishes within the worker's observe timeout), and a session that
@@ -203,7 +203,8 @@ class Orchestrator:
                 break
             if self._stopped("before_observe"):
                 return None
-            result = self._observe(bundle_id)
+            result = ObserveResult(status="OK", observation=offered) if offered is not None and not attempt \
+                else self._observe(bundle_id)                  # #79: an offered first read, checked as any other
             obs = result.observation
             if result.status != "OK" or obs is None:
                 self._event("OBSERVE", f"FAILED {result.status}: {result.reason}")
@@ -468,11 +469,14 @@ class Orchestrator:
             return None, True
         return (obs, True) if state is SessionState.CHOOSING else (None, False)
 
-    def run_command(self, chooser: "CommandChooser", observe_bundle: str) -> OrchestrationResult:
+    def run_command(self, chooser: "CommandChooser", observe_bundle: str,
+                    first_observation: Optional[Observation] = None) -> OrchestrationResult:
         """
         Carry out the session's utterance with a chooser (CC-1a: FastPathChooser only), one action per
         iteration, each on a fresh observation of `observe_bundle`. Only a verified SUCCESS continues, and
         the next choice is made on a new observation; anything else stops without a retry.
+        DECISIONS.md #79: `first_observation` (the caller's read, checked by the caller) may stand in for the first
+        observation only; it passes the same freshness and settle checks, and every later one is new.
         """
         s = self.session
         if s.state is not SessionState.OBSERVING:
@@ -490,7 +494,8 @@ class Orchestrator:
                     return self._result()
             settled_only = False
             if not quick:
-                obs = self._fresh_observation(observe_bundle)
+                obs = self._fresh_observation(observe_bundle, offered=first_observation)
+                first_observation = None
             if obs is None:
                 return self._result()
             if expected_front is not None and (obs.frontmost.bundle_id if obs.frontmost else None) != expected_front:

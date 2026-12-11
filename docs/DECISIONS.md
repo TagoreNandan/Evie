@@ -2063,4 +2063,41 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
      not pressed).
 - **Measure after:** `OBSERVE_TIMING` lines and audit times for the same 3 Finder presses live; report each value,
   not a claimed speed-up.
-- **Status:** PROPOSED. No code until the owner approves.
+- **Status:** PROPOSED. No code until the owner approves. (Superseded below.)
+- **Owner ruling (11 Dec): approved as proposed**, after #80. Tests first.
+- **Tests first (`tests/test_menu_vocabulary.py`, 8 functions, 9 cases):** before the code **6 failed** (one read
+  too many before the press; `_reusable_first` missing); 3 passed (tests 6-8: rule 4 after a press, the proposal
+  replay, the executor's live revalidation; guards). One fixture error fixed before the code: the test used a
+  settle status that does not exist (`UNSTABLE` → `OSCILLATING`).
+- **Implemented:** the router records the worker's latest read (`_latest_read`: obs_id and time; cleared before any
+  action). For an exact menu title, `_session(..., first_read=obs)` offers its read to
+  `Orchestrator.run_command(first_observation=...)` when `_reusable_first` holds (same obs_id as the latest read,
+  age <= `REUSE_MAX_AGE_S = 2.0`, same bundle, settled, complete, menus read). `_fresh_observation` takes the offered
+  read as attempt 0 only, through the same freshness / settle / degraded checks. Logged `3 OBSERVE_REUSED
+  age_ms=<n>`. Proposals and their replay after "yes" are unchanged.
+- **Tests:** suite **2967 passed** (was 2952, with #80's 6).
+- **Status:** IMPLEMENTED and TESTED; not run live.
+
+### 80. A truncated after-read is not a window signal for a menu press
+
+- **Owner ruling (11 Dec):** in menu post-press verification (#78), an after-read that hit a cap, or has far fewer
+  targets than the pre-read, cannot count as a window-change signal; menu-state signals still count. Tests first,
+  including the live Finder shape (150 → 100-119).
+- **Correction to the #78 live-check finding:** #78 compares against the **executor's** re-read
+  (`WorkerRuntime._observe_pid`: settled, default limits, no menus), not the 1.0 s `POST_ACTION_LOOK` that showed
+  `caps=time` in Finder. That look runs after the action result, in the orchestrator. So the live Finder
+  `WINDOW_CHANGED` most likely did not come from a truncated read. #80 guards the case where the executor's own
+  re-read is truncated.
+- **Tests first (`tests/test_menu_press_verification.py`, 5 functions, 6 cases):** before the code **4 failed**:
+  a truncated read with no effect was SUCCESS `WINDOW_CHANGED` (150 → 100 and → 119 with `caps=time`; a time cap
+  alone; 150 → 110 without a cap). 2 guards passed: a title flip on a truncated read verifies; 150 → 149 on a
+  complete read still verifies a window change.
+- **Implemented (`verification.MenuPressVerifier`):** truncated = `caps_hit` non-empty, or fewer than
+  `TRUNCATED_BELOW = 0.85` × the pre-read's targets. When truncated, the window-set and window-fingerprint checks
+  are skipped; with no menu-state signal the result is INCONCLUSIVE `MENU_NO_SIGNAL_TRUNCATED` (→ NOT_VERIFIABLE).
+  The executor keeps re-reading on its schedule, so a later complete read can still verify.
+- **Status:** IMPLEMENTED and TESTED; not run live.
+- **Rebuilt and restarted with #79 + #80 (11 Dec 17:23):** same identity and team; the bundled `verification.py`,
+  `orchestrator.py`, `computer_control_router.py`, `executor.py` match the repo. `main.py` was running (pid 19689,
+  started 17:04 with the older router) and was restarted (pid 23854, 127.0.0.1:8000); service relaunched
+  (`EVIE_PTT_HOTKEY status=0`).

@@ -31,8 +31,9 @@ def _settled(pair):
     return o.model_copy(update={"settle": o.settle.model_copy(update={"status": O.SettleStatus.SETTLED})}), h
 
 
-def press(title, effect=None, late=0, fail=None):
-    window = _window(BUTTON("OK"))
+def press(title, effect=None, late=0, fail=None, buttons=1, after=None):
+    """after: rewrites each re-observation (#80: a truncated read)."""
+    window = _window(*[BUTTON("OK" if i == 0 else f"File {i}") for i in range(buttons)])
     bar = Node("AXMenuBar", children=[bar_item("Apple", item("Log Out")),
                                       bar_item("View", item("Show Path Bar"), item("Wrap to Page"), item("Bold"),
                                                item("Get New Mail"))])
@@ -53,7 +54,8 @@ def press(title, effect=None, late=0, fail=None):
         backend.reobserves += 1
         if effect and late and backend.reobserves == late:
             effect(app, window, element)
-        return read()
+        o, h = read()
+        return (after(o), h) if after else (o, h)
     result, _ = execute_action(menu_request(obs, title), utterance="x", allowed_apps=frozenset({TEXTEDIT.bundle_id}),
                                cache=ObservationCache(obs, handles, clock()), backend=backend, frontmost=FRONT,
                                reobserve=reobserve, clock=clock, sleep=clock.sleep, now=lambda: 1_790_000_000.0)
@@ -112,3 +114,39 @@ def test_menu_item_unreadable_after_press_is_not_verified_by_that_alone():
 def test_menu_press_ax_error_still_fails():
     result, backend = press("Bold", fail={"menu_press": -25200})
     assert result.status is A.FAILED and result.execution is E.ERROR and backend.mutations == ["menu_press"]
+
+
+# --- #80: a truncated after-read is not a window signal; menu-state signals still count (written before the code) ---
+
+def truncated(keep, caps=("time",)):
+    """The live Finder shape (#78 check): 150 targets before, 100-119 after with the time cap hit."""
+    return lambda o: o.model_copy(update={"targets": o.targets[:keep], "caps_hit": caps})
+
+
+@pytest.mark.parametrize("keep", [100, 119])
+def test_live_finder_truncated_read_is_not_a_window_signal(keep):
+    result, backend = press("Get New Mail", buttons=150, after=truncated(keep))
+    assert result.status is A.NOT_VERIFIABLE and result.reason == "MENU_NO_SIGNAL_TRUNCATED"
+    assert backend.mutations == ["menu_press"]
+
+
+def test_a_time_cap_alone_makes_the_read_truncated():
+    result, _ = press("Bold", lambda app, w, el: w.children.append(BUTTON("Path")), buttons=20,
+                      after=lambda o: o.model_copy(update={"caps_hit": ("time",)}))
+    assert result.status is A.NOT_VERIFIABLE and result.reason == "MENU_NO_SIGNAL_TRUNCATED"
+
+
+def test_far_fewer_targets_without_a_cap_is_truncated():
+    result, _ = press("Get New Mail", buttons=150, after=truncated(110, caps=()))
+    assert result.status is A.NOT_VERIFIABLE and result.reason == "MENU_NO_SIGNAL_TRUNCATED"
+
+
+def test_a_menu_state_signal_still_verifies_on_a_truncated_read():
+    result, _ = press("Show Path Bar", lambda app, w, el: el.attrs.update(AXTitle="Hide Path Bar"), buttons=150,
+                      after=truncated(110))
+    assert verified(result, "MENU_TITLE_CHANGED")
+
+
+def test_a_complete_read_with_a_few_targets_fewer_still_verifies_a_window_change():
+    result, _ = press("Bold", lambda app, w, el: w.children.pop(), buttons=150)     # 150 -> 149, no cap
+    assert verified(result, "WINDOW_CHANGED")

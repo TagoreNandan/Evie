@@ -428,6 +428,7 @@ class _Clock:
 
 # --- DECISIONS.md #50: propose-and-confirm ---
 CONFIRM_TTL_S = 15.0
+REUSE_MAX_AGE_S = 2.0           # DECISIONS.md #79: the router's read may start a session for this long
 YES_PHRASES = frozenset({"yes", "yeah", "yep", "yes please"})
 NO_PHRASES = frozenset({"no", "nope", "no thanks", "cancel"})
 # DECISIONS.md #55: for a risk question (#54) an answer may START with yes/no ("yes, send it", "no, don't"); a yes
@@ -600,6 +601,7 @@ class ComputerControlRuntime:
         self.history: List[Dict[str, Any]] = []
         self.target_bundle_id: Optional[str] = None
         self.pending: Optional[PendingClick] = None            # DECISIONS.md #50
+        self._latest_read: Optional[Tuple[str, float]] = None  # #79: the worker's latest read (obs_id, when), if ours
 
     def identity(self) -> Tuple[bool, List[str]]:
         status = self.worker.probe()
@@ -747,7 +749,7 @@ class ComputerControlRuntime:
         logged(m.kind)
         if m.kind == "exact":
             return self._session(cmd_text, obs, obs.app.bundle_id, installed, _MenuChooser(t.menu_path),
-                                 include_menus=True)
+                                 include_menus=True, first_read=obs)           # #79
         self.pending = PendingClick(app=obs.app.bundle_id, name=display(t), role=t.role, display=display(t),
                                     reason=f"MENU_{m.kind.upper().replace('-', '_')}",
                                     expires_at=self.clock.now() + CONFIRM_TTL_S, op=Op.MENU_ITEM_SELECT,
@@ -1028,7 +1030,7 @@ class ComputerControlRuntime:
         return summary
 
     def _session(self, cmd_text: str, obs0, observe_bundle: str, installed, session_chooser,
-                 risk_confirmed: bool = False, include_menus: bool = False) -> Dict[str, Any]:
+                 risk_confirmed: bool = False, include_menus: bool = False, first_read=None) -> Dict[str, Any]:
         print(f"3 CANDIDATES targets={len(obs0.targets)} app={obs0.app.bundle_id}", flush=True)   # #53
         allowed = derive_allowed_apps(cmd_text, obs0.frontmost, obs0.running_apps, installed_apps=installed) or frozenset({obs0.app.bundle_id})
         session = ComputerControlSession(f"cc-{uuid.uuid4().hex[:12]}", cmd_text, allowed, clock=self.clock,
@@ -1052,7 +1054,12 @@ class ComputerControlRuntime:
                                         post_action_observe=lambda bundle: self._observe(       # #60
                                             bundle_id=bundle, settle=False, read_budget_s=POST_ACTION_READ_S))
             try:
-                result = orchestrator.run_command(session_chooser, observe_bundle)
+                first = first_read if first_read is not None and self._reusable_first(first_read, observe_bundle) \
+                    else None
+                if first is not None:
+                    print(f"3 OBSERVE_REUSED age_ms={round((self.clock.now() - self._latest_read[1]) * 1000)}",
+                          flush=True)
+                result = orchestrator.run_command(session_chooser, observe_bundle, first_observation=first)
             except Exception as e:
                 import traceback
                 print(f"EXCEPT IN RUN_COMMAND: {type(e).__name__}", flush=True)
@@ -1112,6 +1119,7 @@ class ComputerControlRuntime:
         result = self.worker.observe(**kwargs)
         ms = round((time.monotonic() - started) * 1000)
         obs = result.observation
+        self._latest_read = (obs.obs_id, self.clock.now()) if obs is not None and result.status == "OK" else None
         if obs is None:
             print(f"3 OBSERVE_TIMING elapsed_ms={ms} status={result.status} "
                   f"reason={reason_code(result.reason) if result.reason else '-'}", flush=True)
@@ -1123,7 +1131,17 @@ class ComputerControlRuntime:
                   f"caps={','.join(obs.caps_hit) if obs.caps_hit else '-'}", flush=True)
         return result
 
+    def _reusable_first(self, obs, bundle_id: str) -> bool:
+        """DECISIONS.md #79: the router's read may be a session's FIRST observation only if it is still the worker's
+        latest (no read or action since), younger than REUSE_MAX_AGE_S, a settled, complete read of this app with its
+        menus. The executor still re-checks the item and the front app live before pressing."""
+        latest = self._latest_read
+        return (latest is not None and latest[0] == obs.obs_id and self.clock.now() - latest[1] <= REUSE_MAX_AGE_S
+                and obs.app.bundle_id == bundle_id and obs.settle.status.value == "settled" and obs.complete
+                and not obs.menu_bar_pruned)
+
     def _act(self, request, utterance, allowed_apps):
+        self._latest_read = None                                # #79: an action replaces the worker's read
         result = self.worker.act(request, utterance=utterance, allowed_apps=allowed_apps)
         reason = str(getattr(result, "reason", None) or "")
         if result is not None and getattr(result, "status", None) is not ActionStatus.SUCCESS and (

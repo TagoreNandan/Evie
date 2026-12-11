@@ -357,3 +357,72 @@ def test_reply_for_menu_press(tmp_path, outcome, reply):
     world.outcomes = [outcome]
     out = rt.run("zoom out", source="ptt")
     assert reply_for(out) == reply and reply_for(out) != "I didn't do that."
+
+
+# --- #79: an exact menu press reuses the router's settled read as the session's first observation (written first) ---
+
+def _observes_before_first_act(world):
+    log = [e[0] for e in world.log]
+    return log[:log.index("act")].count("observe") if "act" in log else None
+
+
+def test_exact_menu_press_observes_once_before_acting(tmp_path, capsys):
+    rt, worker, world = runtime(tmp_path)
+    rt.run("zoom out", source="ptt")
+    assert worker.acts == ["menu_item_select"] and _observes_before_first_act(world) == 1
+    assert any(l.startswith("3 OBSERVE_REUSED") for l in capsys.readouterr().out.splitlines())
+
+
+def test_router_read_not_reused_if_another_observe_intervened(tmp_path):
+    rt, worker, world = runtime(tmp_path)
+    first = rt._observe(bundle_id=SAFARI.bundle_id, include_menus=True).observation
+    rt._observe(bundle_id=SAFARI.bundle_id, include_menus=True)
+    assert not rt._reusable_first(first, SAFARI.bundle_id)
+
+
+def test_router_read_not_reused_when_older_than_bound(tmp_path):
+    rt, worker, world = runtime(tmp_path)
+    obs = rt._observe(bundle_id=SAFARI.bundle_id, include_menus=True).observation
+    assert rt._reusable_first(obs, SAFARI.bundle_id)
+    rt.clock.advance(2.5)
+    assert not rt._reusable_first(obs, SAFARI.bundle_id)
+
+
+@pytest.mark.parametrize("change", [{"caps_hit": ("time",)}, {"menu_bar_pruned": True}])
+def test_router_read_not_reused_if_incomplete_unsettled_or_without_menus(tmp_path, change):
+    from services.computer_control.models import SettleStatus
+    rt, worker, world = runtime(tmp_path)
+    obs = rt._observe(bundle_id=SAFARI.bundle_id, include_menus=True).observation
+    assert not rt._reusable_first(obs.model_copy(update=change), SAFARI.bundle_id)
+    unsettled = obs.model_copy(update={"settle": obs.settle.model_copy(update={"status": SettleStatus.OSCILLATING})})
+    assert not rt._reusable_first(unsettled, SAFARI.bundle_id)
+
+
+def test_router_read_not_reused_for_another_app_or_after_an_action(tmp_path):
+    rt, worker, world = runtime(tmp_path)
+    obs = rt._observe(bundle_id=SAFARI.bundle_id, include_menus=True).observation
+    assert not rt._reusable_first(obs, "com.apple.finder")
+    rt.run("zoom out", source="ptt")                          # an action ran: the worker's latest read is not ours
+    assert not rt._reusable_first(obs, SAFARI.bundle_id)
+
+
+def test_second_iteration_always_observes_fresh(tmp_path):
+    rt, worker, world = runtime(tmp_path)
+    rt.run("zoom out", source="ptt")
+    log = [e[0] for e in world.log]
+    assert "observe" in log[log.index("act") + 1:]           # after the press, a new read (rule 4 unchanged)
+
+
+def test_proposal_replay_still_reads_fresh_after_yes(tmp_path, capsys):
+    rt, worker, world = runtime(tmp_path)
+    rt.run("make a new folder", source="ptt")
+    n = len(world.log)
+    rt.run("yes", source="ptt")
+    assert worker.acts == ["menu_item_select"] and [e[0] for e in world.log[n:]].count("observe") >= 1
+    assert not any(l.startswith("3 OBSERVE_REUSED") for l in capsys.readouterr().out.splitlines())
+
+
+def test_executor_still_revalidates_the_item_before_the_press():
+    from test_menu_bar_read import act
+    result, backend = act("New", change={"AXTitle": "New Window"})
+    assert result.reason == "MENU_ITEM_CHANGED" and backend.mutations == []

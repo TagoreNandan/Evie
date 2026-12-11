@@ -181,11 +181,15 @@ class SelectionVerifier:
         return _result(VerificationStatus.INCONCLUSIVE, "SELECTION_MISMATCH")
 
 
+TRUNCATED_BELOW = 0.85      # DECISIONS.md #80: an after-read with < 85 % of the pre-read's targets is truncated
+
+
 class MenuPressVerifier:
     """DECISIONS.md #78: a menu-bar press is proven by the item's own menu state (title, enabled, checkmark, read on the
     same element) or by the window tree (the window set; the focused window's targets). No signal is INCONCLUSIVE
     (-> NOT_VERIFIABLE), never VERIFIED_NO_CHANGE: many commands change nothing that AX shows. An item that cannot be
-    re-read is no signal either way."""
+    re-read is no signal either way. #80: a truncated after-read (a cap hit, or far fewer targets than before) is no
+    window signal, since it always differs from a complete read; menu-state signals still count."""
 
     def verify(self, item_before: Optional[Tuple], item_after: Optional[Tuple], obs_before: Observation,
                obs_after: Optional[Observation]) -> VerificationResult:
@@ -193,7 +197,9 @@ class MenuPressVerifier:
             for i, reason in ((0, "MENU_TITLE_CHANGED"), (2, "MENU_MARK_CHANGED"), (1, "MENU_ENABLED_CHANGED")):
                 if item_before[i] != item_after[i]:
                     return _result(VerificationStatus.VERIFIED, reason)
-        if obs_after is not None:
+        truncated = obs_after is not None and (
+            bool(obs_after.caps_hit) or len(obs_after.targets) < TRUNCATED_BELOW * len(obs_before.targets))
+        if obs_after is not None and not truncated:
             def window_set(o):
                 return [[w.identity(), w.is_main, w.is_focused] for w in o.windows]
             if window_set(obs_before) != window_set(obs_after):
@@ -202,7 +208,7 @@ class MenuPressVerifier:
                 next((w for w in obs_before.windows if w.is_main), None)
             if target_window_changed(obs_before, obs_after, focused):
                 return _result(VerificationStatus.VERIFIED, "WINDOW_CHANGED")
-        return _result(VerificationStatus.INCONCLUSIVE, "MENU_NO_SIGNAL")
+        return _result(VerificationStatus.INCONCLUSIVE, "MENU_NO_SIGNAL_TRUNCATED" if truncated else "MENU_NO_SIGNAL")
 
 
 class MenuItemVerifier:
