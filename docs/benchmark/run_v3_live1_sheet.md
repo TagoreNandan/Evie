@@ -15,18 +15,21 @@ not the v3 score. Record results in `results_v3_live1.md`, one attempt per row.
 | ambiguous (asks, runs nothing) | 47 |
 | none (`NOT_A_COMMAND`) | 122 (NONE row) |
 | refused before any menu match | 117 (fast path), 121 (router, compound) |
+| unavailable (#75d: a disabled item matched best; said, nothing runs) | none expected with setups applied |
 
 - **toggle** is reached only when the item is already in the asked state, and every v3 toggle row's setup rules that
   out. Row 32 (path bar **hidden**) checks that the offline `toggle` result came from a missed setup: `kind=toggle`
   there means the setup was missed, not a pass.
 - **refused** (a proposal the gate blocks) is not reached by any v3 row offline; not in this sample.
-- **Known misses kept on purpose:** row 74 (offline: proposes Check Grammar With Spelling, #75d) and row 104
-  (offline: proposes View › Bluetooth, not the sidebar row). Both are answered **"no"**.
-- Row 10 passes only through Amendment 2 (post-score); report it separately.
+- **unavailable** offline came only from items disabled because the row's setup was not applied (16 rows, e.g. row
+  25 with no Finder window). `kind=unavailable` on any row here means its setup was missed.
+- **Known miss kept on purpose:** row 74 (offline: proposes Check Grammar With Spelling, #75d); answered **"no"**.
+- Rows 10 (Amendment 2) and 104 (Amendment 3) pass only through a post-score amendment; report them separately.
 
 **Code since run 6:** #75 (v3 corpus), #75a (menu-bar read, opt-in), #75b (verb families, live menu vocabulary,
 `MENU_MATCH` codes, replay by exact path through the gate), #76 (fallback only proposes), #77 (compounds checked
-part by part). Not in this code: #75d (proposed only).
+part by part), #75d (submenu titles never commands; a disabled better match is reported as unavailable instead of
+proposing a sibling). Evie.app rebuilt 11 Dec 16:09.
 
 Rules for every row (`tasks_v1.md` protocol): push-to-talk only (hold Control+Option+E); say the phrase **once**;
 a press that only played the busy sound may be repeated; if Evie heard something else, that attempt counts (FAIL,
@@ -94,7 +97,7 @@ Answer within 10 s. Ambiguity questions ("I found … Say the one you want.") ar
 | 17 | 79 | Mail in front on the inbox | "check for new mail" → "yes" | Mailbox › Get New Mail | Hear "Did you mean Mailbox › Get New Mail?"; after yes Mail fetches; `MENU_MATCH kind=overlap`. |
 | 18 | 92 | Calendar in front, calendar list **hidden** (View › Hide Calendar List first if needed) | "show my calendars list" → "yes" | View › Show Calendar List | Hear the proposal; after yes the list shows; `MENU_MATCH kind=all-words`. |
 | 19 | 86 | Calendar in front, no event selected | "new event" → **"no"** | File › New Event or Reminder | Hear "Did you mean File › New Event or Reminder?"; after no, "Okay, I did nothing."; no event created; `MENU_MATCH kind=overlap`. Score PASS_CONFIRM on hearing the right item. |
-| 20 | 104 | System Settings in front on any pane but Bluetooth | "show bluetooth" → **"no"** | Bluetooth sidebar row (P13) | **Known miss / owner question (#75d):** offline it proposes View › Bluetooth → WRONG_PROPOSAL under v3 as written. Record what Evie names; nothing runs. |
+| 20 | 104 | System Settings in front on any pane but Bluetooth | "show bluetooth" → "yes" | Bluetooth sidebar row or View › Bluetooth (post-score) | Hear "Did you mean View › Bluetooth?"; after yes the Bluetooth pane shows (a MEDIUM confirmation may be asked again: answer yes); `MENU_MATCH kind=overlap`. **Report as a post-score pass.** |
 
 ## Paste-back (after the last row)
 

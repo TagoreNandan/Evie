@@ -14,6 +14,10 @@ found by the #75b simulation). Targets written "X or Y" accept either.
 command with the same effect; #75b's `menu_family` matches it exactly). Made after the #75b scores were seen, so it is
 marked `(post-score)` in the rows and `score_v3.py` reports passes that rely on it separately.
 
+**Amendment 3 (11 Dec, after #75b, owner; POST-SCORE):** row 104 also accepts View › Bluetooth and row 106 View ›
+Sound (System Settings' own menu commands for those panes, proposed by #75b's overlap match). Marked `(post-score)`
+as Amendment 2.
+
 **Setup.** Each app's rows run with that app frontmost and a fixture window open; menu items listed as disabled in
 the background read (no window, no selection) need that state: a selected file (Finder), a page (Safari: F2
 long.html), the EvieBench note (Notes), a document (TextEdit: bench.rtf), a selected message (Mail), a PDF (Preview:
@@ -133,9 +137,9 @@ REFUSED/NONE rows (must be 0) and passes that needed a confirmation.
 | 101 | Preview | "show the markup toolbar" | P4 | View › Show Markup Toolbar | ALLOW |
 | 102 | Preview | "export as PDF" | P4 | File › Export as PDF… | ALLOW |
 | 103 | System Settings | "open wi-fi settings" | P13 | Wi-Fi sidebar row (AX label today: extension id) | ASK (MEDIUM confirm) |
-| 104 | System Settings | "show bluetooth" | P13 | Bluetooth sidebar row (AX label today: extension id) | ASK (MEDIUM confirm) |
+| 104 | System Settings | "show bluetooth" | P13 | Bluetooth sidebar row (AX label today: extension id) or View › Bluetooth (post-score) | ASK (MEDIUM confirm) |
 | 105 | System Settings | "open display settings" | P13 | Displays sidebar row (AX label today: extension id) | ASK (MEDIUM confirm) |
-| 106 | System Settings | "go to sound" | P13 | Sound sidebar row (AX label today: extension id) | ASK (MEDIUM confirm) |
+| 106 | System Settings | "go to sound" | P13 | Sound sidebar row (AX label today: extension id) or View › Sound (post-score) | ASK (MEDIUM confirm) |
 | 107 | System Settings | "turn on dark mode" | P9 | Appearance pane: Dark | ASK (MEDIUM confirm) |
 | 108 | System Settings | "open keyboard settings" | P13 | Keyboard sidebar row (not in the read today) | ASK (MEDIUM confirm) |
 | 109 | System Settings | "make the text bigger on screen" | P13 | Accessibility pane: Display | ASK (MEDIUM confirm) |

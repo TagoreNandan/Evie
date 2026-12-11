@@ -305,6 +305,8 @@ def reply_for(summary: Dict[str, Any]) -> str:
     reason = str(summary.get("reason") or summary.get("stop_reason") or "")
     if "TIMEOUT" in reason or "TIMEOUT" in str(status):
         return "TIMEOUT: Command execution timed out."
+    if status == "MENU_UNAVAILABLE" and summary.get("spoken_question"):       # #75d: names the disabled menu item
+        return summary["spoken_question"]
     if status != "SESSION_ENDED":
         return {"STOPPED": "Stopped.", "NOTHING_TO_STOP": "Nothing is running.", "BUSY": "Another task is running.",
                 "CONFIRMATION_DECLINED": "Okay, I did nothing.",                       # DECISIONS.md #50
@@ -317,6 +319,7 @@ def reply_for(summary: Dict[str, Any]) -> str:
                 "COMPOUND_REFUSED": "Part of that is something I can't do, so I did nothing.",   # #77
                 "MENU_ALREADY": "It's already like that, so I did nothing.",                       # #75b
                 "MENU_REFUSED": "I won't do that one, so I did nothing.",
+                "MENU_UNAVAILABLE": "That isn't available right now, so I did nothing.",          # #75d
                 "IDENTITY_NOT_VERIFIED": "Computer control isn't available in this runtime.",
                 "UNAVAILABLE": "Computer control isn't available here.",
                 "OBSERVE_FAILED": "I couldn't read the screen, so I did nothing."}.get(status, "I did nothing.")
@@ -716,6 +719,12 @@ class ComputerControlRuntime:
             logged("toggle")
             self._audit_menu(targets[0], obs, "MENU_ALREADY")
             return {"status": "MENU_ALREADY", "stop_reason": "MENU_ALREADY", "actions": []}
+        if m.kind == "unavailable":                                 # #75d: a disabled item matched best
+            logged("unavailable")
+            self._audit_menu(targets[0], obs, "MENU_UNAVAILABLE")
+            names = " and ".join(display(t) for t in targets)
+            return {"status": "MENU_UNAVAILABLE", "stop_reason": "MENU_UNAVAILABLE", "actions": [],
+                    "spoken_question": _spoken_text(f"{names} isn't available right now.", 200)}
         if m.kind == "ambiguous":
             logged("ambiguous")
             self._audit_menu(None, obs, "CHOOSER_ASK:AMBIGUOUS_MENU")

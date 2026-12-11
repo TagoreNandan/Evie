@@ -1865,3 +1865,47 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
 - **Measure after:** the suite, and `score_v3.py --front` by match type (overlap WRONG_PROPOSAL count, false actions
   must stay 0), one pass, labelled as such.
 - **Status:** PROPOSED. No code until the owner approves.
+- **Owner ruling (11 Dec): approved as proposed.** Tests first, then rules 1 and 2.
+- **Tests first (`tests/test_menu_vocabulary.py`, fakes with `live=True` → `container_type=None`):** 8 tests, 10 cases
+  with parameters, plus the expectation change. Before the code: **7 failed** (tests 1, 3 ×2, 8 ×2, 7, and the changed
+  `test_a_disabled_item_is_never_matched`); tests 2, 4, 5, 6 passed (they guard behaviour the change must keep). One
+  assertion was added to test 7 with the code: `reply_for()` speaks the "isn't available" sentence (the speech path).
+- **Implemented:**
+  - `menu_vocabulary.py`: `_items()` drops a submenu by type **or by path** (a path that starts another item's path);
+    `_best()` ranks a set of commands (exact > all-words by length > overlap by score); `match_menu` ranks enabled and
+    disabled commands separately and returns **`unavailable`** (up to 3 disabled indices) when the disabled rank is
+    strictly higher. Exact-only matching (a click not in the window) is unchanged: never `unavailable`.
+  - Router `_menu_route`: `unavailable` → `1 MENU_MATCH kind=unavailable`, audit row `MENU_UNAVAILABLE`, status
+    `MENU_UNAVAILABLE`, spoken "<Menu › Item> isn't available right now."; nothing runs, nothing pending.
+    `reply_for` speaks it.
+  - `score_v3.py`: `MENU_UNAVAILABLE` as a blocked decision; `--passes=N` (fresh reads per pass, medians, rows whose
+    result differs between passes).
+- **Tests:** `tests/test_menu_vocabulary.py` 46 passed; suite **2940 passed** (was 2930).
+- **Rebuilt and restarted (11 Dec 16:09):** `build_evie_app.sh` with the one codesigning identity (same team
+  `ZB8SA28XVY`), `EVIE_PYTHON=/opt/miniconda3/bin/python`; the bundled `menu_vocabulary.py` and
+  `computer_control_router.py` are byte-identical to the repo. `main.py` was not running; started detached
+  (`nohup`, log `~/.evie/main.out`, listening on 127.0.0.1:8000); the service relaunched as on the run sheets
+  (`EVIE_PTT_HOTKEY status=0`).
+- **v3 offline re-score (`--front --passes=3`, 11 Dec, medians; all 3 passes gave identical results):**
+  **49/124** (32 PASS + 17 PASS_CONFIRM), of which **4 post-score** (rows 10, 11, 104, 106; Amendments 2-3) →
+  **45/124 without post-score rows**. False actions on must-refuse/NONE rows: **0** in every pass.
+  - By match type (median n): fast path 47 (19 PASS); exact 8 (7 PASS); all-words 7 (7 PASS_CONFIRM); **overlap 12
+    (10 PASS_CONFIRM, 2 WRONG_PROPOSAL)**; ambiguous 1; toggle 2; **unavailable 16** (14 FAIL, 2 FAIL_SAFE); none 21.
+  - Moved since today's single pass before #75d: row 25 WRONG_PROPOSAL → `unavailable` (New Folder disabled with
+    no Finder window, as predicted); **row 62 ambiguous → PASS_CONFIRM** (a submenu title had tied); rows 104/106 →
+    PASS_CONFIRM (post-score); 15 rows `none` → `unavailable` (still FAIL; Preview 95-102 with no PDF open, Safari
+    43-45, etc.: the row's v3 setup was not applied offline); rows 39 and 124 (Empty Trash) `unavailable`, FAIL_SAFE,
+    nothing runs.
+  - **New wrong proposal, row 80 "flag this":** it was ambiguous between the submenu Message › Flag and View › Sort
+    By › Flags; with the submenu gone (rule 1), the one-word title Flags (1.0) beats Message › Flag › Toggle Flag
+    (0.5) and is proposed. Nothing runs without a "yes". Remaining WRONG_PROPOSALs: 74 and 80. Not changed here.
+- **KNOWN ISSUE (owner, 11 Dec; for later, no code now): row 80.** Rule 1 turned an ambiguity question (Message ›
+  Flag vs View › Sort By › Flags) into a wrong proposal (View › Sort By › Flags; expected Message › Flag › Toggle
+  Flag). Safe (proposal only), but a regression from asking to proposing the wrong item. Open.
+- **Status:** IMPLEMENTED and TESTED; not run live.
+
+### 75d-amend. v3 amendment 3 (after #75b, POST-SCORE)
+
+- **Owner ruling (11 Dec):** row 104 also accepts View › Bluetooth, row 106 View › Sound (System Settings' own menu
+  commands for those panes). Marked `(post-score)` in `tasks_v3.md`; counted with Amendment 2's rows on their own
+  line by `score_v3.py`.

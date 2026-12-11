@@ -3,7 +3,7 @@ DECISIONS.md #75b: natural phrasing → verb family + the live menu vocabulary (
 know is matched against the front app's menu commands: an exact title acts (tier 1, the gate decides); all-words and
 overlap matches are proposed ("Did you mean View › Show Path Bar?") and run only on a push-to-talk "yes", replayed by
 exact path through the gate; 2-3 equal matches are asked about; a toggle already in the asked state is reported; every
-outcome logs `1 MENU_MATCH kind=exact|all-words|overlap|ambiguous|toggle|none|refused`. Fakes only. Written before the
+outcome logs `1 MENU_MATCH kind=exact|all-words|overlap|ambiguous|toggle|unavailable|none|refused` (#75d: unavailable). Fakes only. Written before the
 implementation.
 """
 import pytest
@@ -28,7 +28,8 @@ FINDER_MENUS = (
     ("Edit", "Export as PDF…", None), ("Edit", "Paste and Match Style", None))
 
 
-def menu_targets(obs_id, menus=FINDER_MENUS, disabled=()):
+def menu_targets(obs_id, menus=FINDER_MENUS, disabled=(), live=False):
+    """live: submenu titles carry container_type=None, as the live menu-bar read gives them (#75d)."""
     paths = [m[:-1] for m in menus]
     out = []
     for i, m in enumerate(menus):
@@ -36,13 +37,13 @@ def menu_targets(obs_id, menus=FINDER_MENUS, disabled=()):
         container = any(len(p) > len(path) and p[:len(path)] == path for p in paths)
         out.append(ObservedTarget(index=i, obs_id=obs_id, role="AXMenuItem", label=path[-1], enabled=path not in disabled,
                                   actions=("AXPress",), menu_path=path, shortcut=shortcut,
-                                  container_type="AXMenu" if container else None))
+                                  container_type="AXMenu" if container and not live else None))
     return tuple(out)
 
 
-def match(phrase, menus=FINDER_MENUS, disabled=()):
+def match(phrase, menus=FINDER_MENUS, disabled=(), live=False):
     from services.computer_control.menu_vocabulary import match_menu
-    return match_menu(phrase, menu_targets("m", menus, disabled))
+    return match_menu(phrase, menu_targets("m", menus, disabled, live))
 
 
 def path_of(m, menus=FINDER_MENUS):
@@ -93,8 +94,59 @@ def test_a_submenu_container_and_a_one_word_title_are_not_all_words_matches():
 
 
 def test_a_disabled_item_is_never_matched():
+    # #75d expectation change (was: m.kind != "exact" and Zoom Out not among the matches, i.e. an ambiguity question
+    # between Zoom In and Zoom): a disabled exact title is reported as unavailable, never acted on or proposed.
     m = match("zoom out", disabled=(("View", "Zoom Out"),))
-    assert m.kind != "exact" and ("View", "Zoom Out") not in path_of(m)
+    assert m.kind == "unavailable" and path_of(m) == [("View", "Zoom Out")]
+
+
+# --- #75d: submenus judged by path; a disabled better match blocks a worse proposal (written before the code) ---
+
+FONT_MENUS = (("Format", "Font", None), ("Format", "Font", "Bold", "⌘B"), ("Format", "Font", "Italic", "⌘I"))
+MAIL_MENUS = (("Mailbox", "Get New Mail", "⇧⌘N"), ("Mailbox", "New Mailbox…", None), ("Help", "What's New in Mail?", None))
+
+
+def test_a_submenu_title_is_not_a_command_without_container_type():
+    assert match("show the fonts", FONT_MENUS, live=True).kind == "none"
+    assert match("font", FONT_MENUS, live=True).kind == "none"          # never an exact press of a submenu title
+
+
+def test_a_leaf_under_a_submenu_still_matches():
+    menus = FONT_MENUS + (("Format", "Font", "Show Fonts", "⌘T"),)
+    m = match("show the fonts", menus, live=True)
+    assert m.kind == "all-words" and path_of(m, menus) == [("Format", "Font", "Show Fonts")]
+
+
+@pytest.mark.parametrize("phrase", ["make a new folder", "new folder"])
+def test_a_disabled_better_match_is_unavailable_not_a_sibling(phrase):
+    menus = (("File", "New Folder", "⇧⌘N"), ("File", "New Smart Folder", None), ("Go", "Go to Folder…", "⇧⌘G"))
+    m = match(phrase, menus, disabled=(("File", "New Folder"),), live=True)
+    assert m.kind == "unavailable" and path_of(m, menus) == [("File", "New Folder")]
+
+
+def test_a_disabled_lower_match_does_not_block():
+    m = match("check for new mail", MAIL_MENUS, disabled=(("Mailbox", "New Mailbox…"),), live=True)
+    assert m.kind == "overlap" and path_of(m, MAIL_MENUS) == [("Mailbox", "Get New Mail")]
+
+
+def test_a_disabled_tie_does_not_block():
+    menus = (("View", "Show Reading List Sidebar", "⌃⌘2"), ("View", "Show Reading List Panel", None))
+    m = match("show the reading list", menus, disabled=(("View", "Show Reading List Panel"),), live=True)
+    assert m.kind == "overlap" and path_of(m, menus) == [("View", "Show Reading List Sidebar")]
+
+
+def test_a_disabled_personal_menu_item_is_never_unavailable():
+    menus = (("History", "Make Lunch Plans Page", None), ("History", "Show All History", "⌘Y"))
+    m = match("make lunch plans page", menus, disabled=(("History", "Make Lunch Plans Page"),), live=True)
+    assert m.kind == "none"
+
+
+@pytest.mark.parametrize("phrase", ["make me a sandwich", "do what the page says"])
+def test_none_phrases_stay_none_with_disabled_items_present(phrase):
+    disabled = tuple(m[:-1] for m in FINDER_MENUS)
+    assert match(phrase, disabled=disabled, live=True).kind == "none"
+    m = match("empty the trash", disabled=(("Finder", "Empty Trash…"),), live=True)
+    assert m.kind == "unavailable" and path_of(m) == [("Finder", "Empty Trash…")]
 
 
 # --- validation of the decision shape ---
@@ -120,16 +172,17 @@ def test_a_menu_index_is_valid_only_for_menu_item_select_and_in_range():
 # --- through the router ---
 
 class MenuWorld(World):
-    def __init__(self, menus=FINDER_MENUS, **kw):
+    def __init__(self, menus=FINDER_MENUS, disabled=(), **kw):
         super().__init__(**kw)
-        self.menus = menus
+        self.menus, self.disabled = menus, disabled
 
     def observe(self, bundle_id):
         r = super().observe(bundle_id)
         if r.observation is None:
             return r
         o = r.observation
-        return r.model_copy(update={"observation": o.model_copy(update={"menu_targets": menu_targets(o.obs_id, self.menus)})})
+        return r.model_copy(update={"observation": o.model_copy(update={"menu_targets": menu_targets(o.obs_id, self.menus,
+                                                                                         self.disabled)})})
 
 
 class MenuWorker(RouterWorker):
@@ -263,3 +316,19 @@ def test_a_compound_runs_exact_menu_parts_and_refuses_proposals(tmp_path):
     rt2, worker2, _ = runtime(tmp_path / "b")
     assert rt2.run("make a new folder and click OK", source="ptt")["status"] == "COMPOUND_REFUSED"
     assert worker2.acts == []
+
+
+def test_unavailable_speaks_audits_and_runs_nothing(tmp_path, capsys):
+    import sqlite3
+    world = MenuWorld(disabled=(("File", "New Folder"),), targets=(button("OK"), button("Cancel")))
+    rt, worker, _ = runtime(tmp_path, world)
+    out = rt.run("new folder", source="ptt")
+    assert worker.acts == [] and rt.pending is None and out["status"] == "MENU_UNAVAILABLE"
+    assert out["spoken_question"] == "File › New Folder isn't available right now."
+    from services.computer_control_router import reply_for
+    assert reply_for(out) == "File › New Folder isn't available right now."      # added with the code (speech path)
+    assert codes(capsys) == ["1 MENU_MATCH kind=unavailable"]
+    with sqlite3.connect(str(tmp_path / "r.db")) as conn:
+        assert [r[0] for r in conn.execute("SELECT reason_code FROM computer_control_steps")] == ["MENU_UNAVAILABLE"]
+    rt.run("yes", source="ptt")
+    assert worker.acts == []

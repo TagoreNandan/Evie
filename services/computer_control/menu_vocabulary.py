@@ -8,7 +8,10 @@ never instructions (rule 5). The result is a kind and indexes into Observation.m
   overlap    the best title shares >= half the non-verb words            -> proposed
   ambiguous  2-3 equally good titles                                     -> asked, nothing runs
   toggle     "show X" when the menu has "Hide X" (and the reverse)        -> nothing to do
+  unavailable  a disabled command matches better than any enabled one   -> said so, nothing runs (#75d)
   none       no command matched
+A submenu title is never a command: an item whose path starts another item's path (#75d; the live read gives submenu
+titles container_type None).
 """
 import re
 from dataclasses import dataclass
@@ -30,7 +33,7 @@ MAX_ASKED = 3
 
 @dataclass(frozen=True)
 class MenuMatch:
-    kind: str                         # exact | all-words | overlap | ambiguous | toggle | none
+    kind: str                         # exact | all-words | overlap | ambiguous | toggle | unavailable | none
     indices: Tuple[int, ...] = ()
 
 
@@ -54,16 +57,45 @@ def phrase_core(phrase: str) -> str:
     return p
 
 
-def _commands(targets) -> Sequence:
-    """Enabled menu commands: not a submenu, not a personal list item (unless it has a shortcut)."""
+def _items(targets) -> Sequence:
+    """Menu commands, enabled or not: not a submenu (by type or by path), not a personal list item (unless it has a
+    shortcut)."""
+    submenus = {tuple(t.menu_path[:k]) for t in targets if t.menu_path for k in range(1, len(t.menu_path))}
     out = []
     for t in targets:
-        if t.enabled is False or t.container_type == "AXMenu" or not t.label or not t.menu_path:
+        if t.container_type == "AXMenu" or not t.label or not t.menu_path or tuple(t.menu_path) in submenus:
             continue
         if any(_plain(p) in PERSONAL_MENUS for p in t.menu_path[:-1]) and not t.shortcut:
             continue
         out.append(t)
     return out
+
+
+def _commands(targets) -> Sequence:
+    """Enabled menu commands."""
+    return [t for t in _items(targets) if t.enabled is not False]
+
+
+def _best(core: str, said: set, commands) -> Tuple[Tuple[int, float], str, list]:
+    """The best match among these commands: (rank, kind, tied titles); a higher rank is a better match."""
+    exact = [t for t in commands if _plain(t.label) == core]
+    if exact:
+        return (3, 0), "exact", exact
+    full = [t for t in commands if len(words(t.label)) >= 2 and set(words(t.label)) <= said]
+    if full:
+        best = max(len(words(t.label)) for t in full)
+        return (2, best), "all-words", [t for t in full if len(words(t.label)) == best]
+    scored = []
+    for t in commands:
+        title = set(words(t.label)) - VERBS                  # scored on non-verb words: "make" alone is no match
+        shared = title & (said - VERBS)
+        score = len(shared) / len(title | (said - VERBS)) if shared else 0.0
+        if shared and (len(title) > 1 or score == 1.0):     # a one-word title must be all the phrase says ("bold")
+            scored.append((score, t))
+    top = max((s for s, _ in scored), default=0.0)
+    if top < OVERLAP_FLOOR:
+        return (0, 0), "none", []
+    return (1, top), "overlap", [t for s, t in scored if s == top]
 
 
 def _pick(kind: str, ranked) -> MenuMatch:
@@ -76,8 +108,9 @@ def _pick(kind: str, ranked) -> MenuMatch:
 
 def match_menu(phrase: str, targets: Sequence, *, exact_only: bool = False) -> MenuMatch:
     core = phrase_core(phrase)
-    commands = _commands(targets)
-    if not core or not commands:
+    items = _items(targets)
+    commands = [t for t in items if t.enabled is not False]
+    if not core or not items:
         return MenuMatch("none")
     exact = [t for t in commands if _plain(t.label) == core]
     if exact or exact_only:
@@ -94,24 +127,11 @@ def match_menu(phrase: str, targets: Sequence, *, exact_only: bool = False) -> M
             if rest and other and not same:
                 return MenuMatch("toggle", (other[0].index,))
 
-    full = [t for t in commands if len(words(t.label)) >= 2 and set(words(t.label)) <= said]
-    if full:
-        best = max(len(words(t.label)) for t in full)
-        return _pick("all-words", [t for t in full if len(words(t.label)) == best])
-
-    scored = []
-    for t in commands:
-        title = set(words(t.label)) - VERBS                  # scored on non-verb words: "make" alone is no match
-        shared = title & (said - VERBS)
-        score = len(shared) / len(title | (said - VERBS)) if shared else 0.0
-        if shared and (len(title) > 1 or score == 1.0):     # a one-word title must be all the phrase says ("bold")
-            scored.append((score, t))
-    if not scored:
-        return MenuMatch("none")
-    top = max(s for s, _ in scored)
-    if top < OVERLAP_FLOOR:
-        return MenuMatch("none")
-    return _pick("overlap", [t for s, t in scored if s == top])
+    rank, kind, ranked = _best(core, said, commands)
+    off_rank, _, off = _best(core, said, [t for t in items if t.enabled is False])
+    if off and off_rank > rank:                         # the better match is disabled: never propose a worse sibling
+        return MenuMatch("unavailable", tuple(t.index for t in off[:MAX_ASKED]))
+    return _pick(kind, ranked) if ranked else MenuMatch("none")
 
 
 def display(target) -> str:
