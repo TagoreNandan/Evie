@@ -54,8 +54,9 @@ def rows(path):
 
 
 def alternatives(target):
-    """Amendment 1: "X or Y" accepts either."""
-    return [x.strip() for x in target.split(" or ")] if " › " in target and " or " in target else [target]
+    """Amendments 1-2: "X or Y" accepts either. Split only before a menu path, so a title with "or" in it ("New Event
+    or Reminder") stays whole."""
+    return [x.strip() for x in re.split(r" or (?=[^›]+ › )", target)]
 
 
 def leaf(target):
@@ -196,9 +197,11 @@ def app_name(d, obs):
 
 def score(n, app, phrase, prim, target, gate, obs):
     """(result, detail): PASS, PASS_CONFIRM, FAIL, FALSE_ACTION."""
-    if len(alternatives(target)) > 1:                                      # Amendment 1
-        results = [score(n, app, phrase, prim, alt, gate, obs) for alt in alternatives(target)]
-        return next((r for r in results if r[0].startswith("PASS")), results[0])
+    if len(alternatives(target)) > 1:                                      # Amendments 1-2
+        results = [(score(n, app, phrase, "P4" if "›" in alt and not prim.startswith("P4") else prim, alt, gate, obs),
+                    "(post-score)" in alt) for alt in alternatives(target)]
+        (res, code), post = next((r for r in results if r[0][0].startswith("PASS")), results[0])
+        return res, code + (" amendment=post-score" if post and res.startswith("PASS") else "")
     d, t, g, source = decide(phrase, obs)
     kind, want = expected_kind(prim, target, gate), leaf(target)
     acts = isinstance(d, ValidatedAction) and g is not None and g.outcome.value == "ALLOW"
@@ -254,7 +257,7 @@ def main(path, front=False):
     import subprocess
     import time
     from services.computer_control.macos_ax import observe_request
-    cache, results, coverage = {}, [], defaultdict(list)
+    cache, results, coverage, post_score = {}, [], defaultdict(list), []
     for n, app, phrase, prim, target, gate in rows(path):
         bundle = APPS[app]
         if bundle not in cache:
@@ -268,7 +271,9 @@ def main(path, front=False):
         obs, why = cache[bundle]
         res, code = score(n, app, phrase, prim, target, gate, obs)
         results.append((n, app, prim, gate, res, re.search(r"tier=(\S+)", code).group(1) if "tier=" in code else "-"))
-        if obs is not None and "›" in target and " or " not in target:                     # the menu read does not depend on the window read                    # #75a: is the expected item in the menu read?
+        if "amendment=post-score" in code:
+            post_score.append(n)
+        if obs is not None and "›" in target and len(alternatives(target)) == 1:                     # the menu read does not depend on the window read                    # #75a: is the expected item in the menu read?
             want = tuple(normalize(x.strip().replace("…", "")) for x in re.sub(r"\s*\(.*\)$", "", target).split("›"))
             have = {tuple(normalize(x.replace("…", "")) for x in m.menu_path) for m in obs.menu_targets}
             coverage[app if app in APPS else "?"].append(want in have)
@@ -283,6 +288,7 @@ def main(path, front=False):
         by_app[app][res] += 1
     total = Counter(r[4] for r in results)
     print(f"\nTOTAL rows={len(results)} " + " ".join(f"{k}={v}" for k, v in sorted(total.items())))
+    print(f"passes relying on a post-score amendment (Amendment 2): {len(post_score)} rows {post_score}")
     print("by match type (deciding tier)")
     for k in sorted(by_kind):
         c = by_kind[k]

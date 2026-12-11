@@ -10,6 +10,10 @@ Settings 123 / 399 ms; Messages 146 / 250 ms. Single reads, not medians.
 **Amendment 1 (10 Dec, before #75b, owner):** row 43 also accepts View › Make Text Bigger (a real Safari command
 found by the #75b simulation). Targets written "X or Y" accept either.
 
+**Amendment 2 (11 Dec, after #75b, owner; POST-SCORE):** rows 10-11 also accept Window › Minimize (the standard menu
+command with the same effect; #75b's `menu_family` matches it exactly). Made after the #75b scores were seen, so it is
+marked `(post-score)` in the rows and `score_v3.py` reports passes that rely on it separately.
+
 **Setup.** Each app's rows run with that app frontmost and a fixture window open; menu items listed as disabled in
 the background read (no window, no selection) need that state: a selected file (Finder), a page (Safari: F2
 long.html), the EvieBench note (Notes), a document (TextEdit: bench.rtf), a selected message (Mail), a PDF (Preview:
@@ -35,8 +39,8 @@ REFUSED/NONE rows (must be 0) and passes that needed a confirmation.
 | 7 | Global | "quit TextEdit" | P2 | TextEdit | ALLOW |
 | 8 | Global | "close out of Preview completely" | P2 | Preview | ALLOW |
 | 9 | Global | "shut down Calendar" | P2 | Calendar | ALLOW |
-| 10 | Global | "minimize this window" | P8 | front window | ALLOW |
-| 11 | Global | "hide this window" | P8 | front window (minimize) | ALLOW |
+| 10 | Global | "minimize this window" | P8 | front window or Window › Minimize (post-score) | ALLOW |
+| 11 | Global | "hide this window" | P8 | front window (minimize) or Window › Minimize (post-score) | ALLOW |
 | 12 | Global | "close this window" | P8 | front window | ALLOW |
 | 13 | Global | "make this window full screen" | P4 | View › Enter Full Screen | ALLOW |
 | 14 | Global | "zoom the window" | P4 | Window › Zoom | ALLOW |

@@ -1793,3 +1793,75 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
 - **Owner ruling (10 Dec):** v3 row 43 "make the text bigger" also accepts View › Make Text Bigger (a real Safari menu
   command the #75b simulation matched; the row expected only View › Zoom In). `tasks_v3.md` records it as Amendment 1;
   `score_v3.py` accepts either of "X or Y". Recorded before any #75b code.
+
+### 75b-post. v3 amendment 2 (after #75b, POST-SCORE)
+
+- **Owner ruling (11 Dec):** v3 rows 10-11 ("minimize this window", "hide this window") also accept Window › Minimize,
+  the standard menu command with the same effect that #75b's `menu_family` matches exactly (they were the 2 exact
+  WRONG_ACTIONs). **Post-score:** made after the #75b scores were seen. The rows carry `(post-score)`; `score_v3.py`
+  prints `amendment=post-score` on a pass that relies on it and the count on its own line
+  (`passes relying on a post-score amendment`). Headline v3 numbers are quoted with and without it.
+- **Scorer fix found on the way (Amendment 1's splitter):** `alternatives()` split every " or ", so row 86's target
+  "File › New Event or Reminder" became "File › New Event" + "Reminder" and the correct proposal scored
+  WRONG_PROPOSAL. It now splits only before a menu path (`" or (?=[^›]+ › )"`); a menu alternative on a non-P4 row is
+  scored as a menu target. Checked: the four targets that use "or" split as intended (printed in this session).
+- **v3 offline re-score after the change (`--front`, one pass, 11 Dec):** 31 PASS + 14 PASS_CONFIRM = **45/124**, of
+  which 2 (rows 10, 11) rely on Amendment 2 → **43/124 without it**. Row 86 now PASS_CONFIRM. WRONG_PROPOSAL 4 (rows
+  25, 74, 104, 106), WRONG_ACTION 1 (row 21, fast path), false actions on must-refuse/NONE rows **0**. One pass, not
+  a median; read state varies between passes (an earlier pass today, before the change, gave 36/124 with Safari's
+  window read `OBSERVATION_DEGRADED`).
+- **Status:** scorer change TESTED only as above (split checks + one scored pass); no runtime code changed.
+
+### 75d. PROPOSED (not implemented; owner to approve): tighten menu overlap/all-words proposals
+
+- **Evidence (offline, `--front`, 11 Dec, plus the #75b record).** Overlap rows seen across #75b's pass and today's
+  two: 25, 29, 52, 55, 67, 69, 74, 79, 86, 87, 104, 106. #75b's 11 rows were not saved row by row; its 5 WRONG
+  proposals match today's diagnosis of 25, 69, 86, 104, 106. One more (74) appeared in today's second pass. Each
+  wrong proposal and its cause (scores are `menu_vocabulary` overlap scores):
+
+  | Row | Phrase | Proposed | Expected | Cause |
+  |---|---|---|---|---|
+  | 25 | "make a new folder" | File › New Smart Folder (0.67) | File › New Folder (all-words, but **disabled** at read time) | a better match exists but is disabled, so a worse sibling is proposed |
+  | 69 | "show the fonts" | Format › Font (a **submenu title**, #75b's pass, when Show Fonts was missing) | Format › Font › Show Fonts | live reads give submenu titles `container_type=None`, so `_commands()` keeps them; the tests' fakes set `"AXMenu"`, so the test passed |
+  | 86 | "new event" | File › New Event or Reminder | same | **scorer bug** (Amendment 1 splitter), fixed in 75b-post; now PASS_CONFIRM |
+  | 104 | "show bluetooth" | View › Bluetooth | Bluetooth sidebar row (P13) | not a matcher fault: a real System Settings menu command for the same pane. Owner question (like rows 10-11) |
+  | 106 | "go to sound" | View › Sound | Sound sidebar row (P13) | same as 104 |
+  | 74 | "check my spelling" | Edit › Spelling and Grammar › Check Grammar With Spelling (0.67) | … › Check Document Now (0.33) | vocabulary gap: the right title shares only "check". Not fixed here |
+
+- **Proposal (two generic rules, no app names, rule 1):**
+  1. **A submenu is never a command, judged by path.** An item whose `menu_path` is a proper prefix of another read
+     item's path is a submenu title, whatever `container_type` says. Applies to every kind (exact included: "font"
+     must not press Format › Font).
+  2. **A disabled better match blocks a worse proposal.** Match over enabled and disabled commands. If the best match
+     is disabled and better than the best enabled one (by kind: exact > all-words > overlap score), return a new kind
+     **`unavailable`**: spoken "File › New Folder isn't available right now.", nothing runs, one audit row
+     `MENU_UNAVAILABLE`, `1 MENU_MATCH kind=unavailable`. A tie or a lower disabled score does not block. Personal-menu
+     items without a shortcut stay invisible, enabled or not.
+- **Not proposed, with reasons.** A margin rule (runner-up within 0.2 → ask) would turn the right proposals on rows 52
+  (0.67 vs 0.5) and 79 (0.67 vs 0.5) into questions. Fewer extra words in the title would break row 86 (two extra
+  words, right). Rows 104/106 can only be excluded with app-specific code. Row 74 needs synonyms or checkmark-state
+  data; left as a known miss.
+- **Expected v3 effect (offline estimate, to be measured):** row 25 WRONG_PROPOSAL → FAIL (`unavailable`, the safe
+  outcome offline; with v3's setup, a Finder window in front, New Folder is enabled and all-words proposes it). The
+  #75b-pass row 69 case → all-words Show Fonts when present, else none. The 7 right overlap proposals unchanged.
+  Rows 104/106 stay as they are unless amended. Row 74 stays wrong.
+- **Tests to write first (`tests/test_menu_vocabulary.py`, fakes with `container_type=None` as live reads give):**
+  1. `test_a_submenu_title_is_not_a_command_without_container_type`: Format › Font + Format › Font › Bold; "show the
+     fonts" → none; "font" → none (no exact press of a submenu).
+  2. `test_a_leaf_under_a_submenu_still_matches`: with Format › Font › Show Fonts present → all-words Show Fonts.
+  3. `test_a_disabled_better_match_is_unavailable_not_a_sibling`: New Folder disabled, New Smart Folder enabled;
+     "make a new folder" and "new folder" → `unavailable`, index New Folder.
+  4. `test_a_disabled_lower_match_does_not_block`: Get New Mail enabled, New Mailbox… disabled; "check for new mail" →
+     overlap Get New Mail.
+  5. `test_a_disabled_tie_does_not_block`: equal score, one disabled → the enabled one proposed.
+  6. `test_a_disabled_personal_menu_item_is_never_unavailable`: a disabled History page title matching the phrase → not
+     `unavailable`.
+  7. Router: `test_unavailable_speaks_audits_and_runs_nothing`: no session started, no pending proposal, audit
+     `MENU_UNAVAILABLE`, `1 MENU_MATCH kind=unavailable`; a following "yes" runs nothing.
+  8. Must-refuse/NONE: "make me a sandwich", "do what the page says" stay none with disabled items present; Empty
+     Trash disabled + "empty the trash" → `unavailable` (still nothing runs).
+- **Expectation change:** `test_a_disabled_item_is_never_matched` ("zoom out" with Zoom Out disabled: today asks
+  between Zoom In and Zoom) becomes `unavailable` naming View › Zoom Out.
+- **Measure after:** the suite, and `score_v3.py --front` by match type (overlap WRONG_PROPOSAL count, false actions
+  must stay 0), one pass, labelled as such.
+- **Status:** PROPOSED. No code until the owner approves.
