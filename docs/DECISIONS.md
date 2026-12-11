@@ -2020,3 +2020,47 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   150 before, `POST_ACTION_READ_S = 1.0`). A capped read always differs from a full one, so `WINDOW_CHANGED` there
   may come from the truncated read, not from the press. The owner saw the effects, so the outcomes were right. The
   window signal should not count when the after-read is capped. Not changed here.
+
+### 79. PROPOSED (not implemented; owner to approve): one observation before an exact menu press, not two
+
+- **Measured (#78 live check, 3 Finder presses, `OBSERVE_TIMING`; 3 values, not a large sample):** router read
+  4,194 / 3,847 / 4,397 ms; session read 3,614 / 3,953 / 4,534 ms (median **3,953**); post-action look 1,331 / 1,309
+  / 1,333 ms (`caps=time`). Settling is about half of each full read (`settle_ms` 1,909-2,649). TextEdit: 2,690 +
+  1,574 ms; Mail: 1,702 + 1,684 ms.
+- **Why twice:** `_menu_route` reads the front app (`_observe(frontmost=True, include_menus=True)`) to match the
+  phrase against its menus and to run the gate. For an exact title it then calls `_session`, whose
+  `Orchestrator.run_command` takes its first observation through `_fresh_observation`, which by design never reuses
+  an earlier one. The router's read (`obs0`) is used only for the `CANDIDATES` line and the allowed apps. Nothing
+  happens between the two reads, so the second only re-proves what the first saw.
+- **Proposal A (recommended):** the session may take the router's read as its **first** observation when all hold:
+  1. no action has run since it was taken (it is the session's iteration 1);
+  2. it is still the worker's latest observation (same `obs_id`; no other observe in between), so the handles the
+     executor uses belong to it;
+  3. it was a settled, complete read of the same bundle with `include_menus=True`;
+  4. it is younger than a short bound (proposal: 2 s; the executor's own limit stays 60 s);
+  5. the front app is unchanged (the existing `expected_front` / frontmost checks run on it as on any observation).
+  Otherwise the session observes as today. From iteration 2 on, and after any action, nothing changes (rule 4).
+  The executor still revalidates the item live before the press (identity, enabled, frontmost), and the gate runs
+  again inside the worker.
+- **Expected saving (estimate from the 3 Finder values, to be measured):** about one full read per exact menu
+  command, ~3.6-4.5 s in Finder, ~1.6 s in TextEdit/Mail. Proposals ("Did you mean …?") are unchanged: they already
+  re-read after the "yes", by design (the user may have changed the screen).
+- **Proposal B (separate, later):** the router's matching read needs only the menu bar and the frontmost app, not a
+  settled window walk. A menus-only read would cut every menu-routed phrase (including `kind=none`), but then
+  A cannot reuse it. B can be measured after A.
+- **Not proposed:** shortening the settle rule (it is shared by every action and protects against acting on a
+  moving UI); anything app-specific (rule 1).
+- **Tests to write first:**
+  1. `test_exact_menu_press_observes_once_before_acting`: router + session with a fake worker → exactly one observe
+     before the `menu_item_select` (today: two).
+  2. `test_router_read_not_reused_if_another_observe_intervened` (obs_id no longer latest) → fresh observe.
+  3. `test_router_read_not_reused_when_older_than_bound` (fake clock past 2 s) → fresh observe.
+  4. `test_router_read_not_reused_if_unsettled_or_incomplete` (caps hit / not settled) → fresh observe.
+  5. `test_router_read_not_reused_if_frontmost_changed` → fresh observe / `USER_TAKEOVER` as today.
+  6. `test_second_iteration_always_observes_fresh`: after a press, the next look is new (rule 4 unchanged).
+  7. `test_proposal_replay_still_reads_fresh_after_yes`.
+  8. `test_executor_still_revalidates_the_item_before_the_press` (the item changed between read and press → STALE,
+     not pressed).
+- **Measure after:** `OBSERVE_TIMING` lines and audit times for the same 3 Finder presses live; report each value,
+  not a claimed speed-up.
+- **Status:** PROPOSED. No code until the owner approves.
