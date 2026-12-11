@@ -2009,3 +2009,14 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   actions 0. Rows 74 and 86 were answered "yes" by the owner (a slip against the sheet), so the possible STT
   "no → yes" is **closed, not reproduced**. Two findings from that read-only check stay open: a confirmation answer
   decoded on 530 ms of audio (a single trimmed speech frame); and nothing cross-checks a confirmation answer.
+- **#78 live check (owner, 11 Dec 17:13-17:16, signed Evie.app #78 build, push-to-talk; `~/evie_78_check.txt`):**
+  5 menu presses, audit rows 1702 (TextEdit Wrap to Page), 1704-1706 (Finder), 1707 (Mail Get New Mail): all
+  `menu_item_select SUCCESS VERIFIED`; the owner saw every effect; `voice_command_log` 0. One Mail utterance
+  before 1707 was `MENU_MATCH kind=none` (re-said).
+- **Status: LIVE-VALIDATED** for the VERIFIED path (a press with a signal is SUCCESS, not FAILED). The
+  NOT_VERIFIABLE path (`MENU_NO_SIGNAL`, "I pressed it, but I couldn't confirm it worked.") is **TESTED only**:
+  no live press produced it. Which signal verified each press is not logged (evidence only).
+- **Open finding (Finder):** every Finder post-action read hit its time cap (`caps=time`, 100-119 targets after vs
+  150 before, `POST_ACTION_READ_S = 1.0`). A capped read always differs from a full one, so `WINDOW_CHANGED` there
+  may come from the truncated read, not from the press. The owner saw the effects, so the outcomes were right. The
+  window signal should not count when the after-read is capped. Not changed here.
