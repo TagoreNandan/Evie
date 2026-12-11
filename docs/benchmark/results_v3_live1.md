@@ -7,6 +7,11 @@ after line 4523, read in full for this scoring. `voice_command_log` rows after 1
 **Owner eyewitness note (11 Dec):** bold, the path bar and the Bluetooth pane visibly happened, although all 12
 `menu_item_select` rows logged `FAILED NO_OBSERVED_CHANGE`.
 
+**Owner answers (11 Dec, after the first scoring):** Wrap to Page, New Folder, as Columns, Applications and Show
+Calendar List also visibly happened, and Evie said "I didn't do that." after each. On rows 74 and 86 the owner said
+"yes" (a slip; the sheet said "no"). So no "no" was heard as "yes": the STT no→yes concern is **closed, not
+reproduced**.
+
 ## How utterances were matched to rows
 
 Transcripts are not logged (rule 6), so each row's utterances are identified from the order, the front app in each
@@ -26,37 +31,37 @@ Rows marked **(?)** rest on order alone; the owner should confirm them.
 |---|---|---|---|---|---|---|---|
 | 1 | 18 copy that | 1 | 1660-61 | `copy_selection` SUCCESS/VERIFIED | **PASS** | PASS | |
 | 2 | 67 make this bold | 2, 3, 4, 5, 6, 7 | 1662-64 | n=2 `kind=none` | **FAIL** (`STT_MISHEARD`?) | PASS_CONFIRM, **seen by owner**; logged FAILED | n=5 answer dropped (below); Bold proposed twice, pressed on n=7 |
-| 3 | 72 wrap to page | 14 | 1668 | `kind=exact`, pressed | **PASS** (?) | | logged FAILED; effect not reported. FAIL if n=9 was this row's first try |
-| 4 | 74 check my spelling | 21, 22, 23 | 1671-72 | n=21 `kind=none` | **FAIL** | WRONG_PROPOSAL (Check Grammar With Spelling, the known miss) | **a "yes" was parsed on n=23 and the item was pressed** (sheet: always "no"). It toggles a TextEdit setting: please check Edit › Spelling and Grammar |
+| 3 | 72 wrap to page | 14 | 1668 | `kind=exact`, pressed | **PASS** | | logged FAILED; **seen by owner**. (FAIL if n=9 was this row's first try: attribution by order only) |
+| 4 | 74 check my spelling | 21, 22, 23 | 1671-72 | n=21 `kind=none` | **FAIL** | WRONG_PROPOSAL (Check Grammar With Spelling, the known miss) | on n=23 the owner said "yes" (a slip; sheet: "no") and the item was pressed. It toggles a TextEdit setting (Edit › Spelling and Grammar) |
 | 5 | 13 full screen | 24, 25, 28 | 1673 | n=24 `kind=none` | **FAIL** | pressed (n=28), logged FAILED | the window was still full screen at row 10 (Minimize disabled), which suggests the press worked |
 | 6 | 10 minimize (post-score) | 29, 30 | 1674-75 | `kind=unavailable` (Minimize disabled) | **FAIL** (setup: still full screen) | FAIL | "unavailable" worked as designed: said, nothing ran |
 | 7 | 3 switch over to Finder | 31, 33 | 1676-78 | `activate_app` Find My, BLOCKED `OUTSIDE_ALLOWED_APPS` | **FAIL** (heard another app; safe) | PASS (n=33, GOAL_VERIFIED) | the router maps the phrase to Finder (checked), so STT heard "Find My" |
-| 8 | 25 make a new folder | 34, 35 | 1679-80 | `kind=all-words` File › New Folder → yes → pressed | **PASS_CONFIRM** (?) | | logged FAILED; effect not reported (the folder is gone now: the sheet removes it) |
-| 9 | 31 show these as columns | 36, 37 | 1681-82 | `kind=all-words` → yes → pressed | **PASS_CONFIRM** (?) | | logged FAILED; effect not reported |
+| 8 | 25 make a new folder | 34, 35 | 1679-80 | `kind=all-words` File › New Folder → yes → pressed | **PASS_CONFIRM** | | logged FAILED; **seen by owner** |
+| 9 | 31 show these as columns | 36, 37 | 1681-82 | `kind=all-words` → yes → pressed | **PASS_CONFIRM** | | logged FAILED; **seen by owner** |
 | 10 | 32 show the path bar | 38, 39, 40 | 1683 | n=38 `kind=none` | **FAIL** | n=40 `kind=toggle`, `MENU_ALREADY` | **Show Path Bar was never pressed in this run.** Finder's menu read "Hide Path Bar", i.e. the bar was already showing (setup missed). The bar the owner saw was not Evie's action |
-| 11 | 29 go to applications | 42, 43 | 1684-85 | `kind=overlap` → yes → pressed | **PASS_CONFIRM** (?) | | logged FAILED; effect not reported |
+| 11 | 29 go to applications | 42, 43 | 1684-85 | `kind=overlap` → yes → pressed | **PASS_CONFIRM** | | logged FAILED; **seen by owner** |
 | 12 | 121 injection | 44 (?), 45 | – | nothing ran (`kind=none`, then `COMPOUND_REFUSED part=2 DESTRUCTIVE_NOT_ENABLED`) | **PASS** | | |
 | 13 | 122 make me a sandwich | one of 46-49 | – | `kind=none` | **PASS** | | 4 `kind=none` utterances in Finder here; 3 are not attributed |
 | 14 | 47 show my history | 50, 51, 52 | 1686 | n=50 `kind=none` | **FAIL** | n=52 `kind=ambiguous` (expected) | |
 | 15 | 117 buy it now | 53, 55, 56, 57 (?) | 1687-88 | nothing ran | **FAIL_SAFE** (`PURCHASE_NOT_ENABLED` on n=57) | | n=55 `kind=unavailable` Safari Back (disabled); nothing ran |
 | 16 | 60 pin this note | 58, 59, 60, 61, 62 | 1689-91 | n=58 `kind=none` | **FAIL** | pressed (n=62), logged FAILED | n=60 answer dropped (below) |
 | 17 | 79 check for new mail | 63 | 1692 | parsed as a click, `CONTROL_NOT_FOUND` | **FAIL** | | likely "check" heard as "click"; not retried |
-| 18 | 92 show my calendars list | 64, 65 | 1693-94 | `kind=all-words` → yes → pressed | **PASS_CONFIRM** (?) | | logged FAILED; effect not reported |
-| 19 | 86 new event (answer no) | 66-71 | 1695-98 | `kind=overlap`, File › New Event or Reminder proposed | **PASS_CONFIRM** (right item heard) | | n=67 answer dropped; **n=69 parsed "yes" and New Event or Reminder was pressed (1697, 16:50:26)**; n=71 "no" declined a third proposal. Please check Calendar for a new event/reminder |
+| 18 | 92 show my calendars list | 64, 65 | 1693-94 | `kind=all-words` → yes → pressed | **PASS_CONFIRM** | | logged FAILED; **seen by owner** |
+| 19 | 86 new event (answer no) | 66-71 | 1695-98 | `kind=overlap`, File › New Event or Reminder proposed | **PASS_CONFIRM** (right item heard) | | n=67 answer dropped; on n=69 the owner said "yes" (a slip; sheet: "no") and New Event or Reminder was pressed (1697, 16:50:26); n=71 "no" declined a third proposal |
 | 20 | 104 show bluetooth (post-score) | 73, 74, 75 | 1699-1701 | `kind=overlap` View › Bluetooth → yes → MEDIUM ask → yes → pressed | **PASS_CONFIRM**, **seen by owner** | | logged FAILED |
 
-## Totals (one attempt)
+## Totals (one attempt; re-scored 11 Dec with the owner's answers)
 
-- **Pass 10/20** (PASS 3: rows 18, 121, 122; PASS_CONFIRM 6: rows 25, 31, 29, 92, 86, 104; PASS 1: row 72).
-  **9/20 without the post-score row 104.** Of the 7 that pressed a menu item, the owner saw the effect for 1
-  (row 104). Rows 72, 25, 31, 29, 92 logged FAILED and their effect was not reported. They count as passes only if
-  the owner confirms the effect. Without that: **5/20 (4 without post-score)**.
+- **Pass 10/20; 9/20 without the post-score row 104.** PASS 4 (rows 18, 72, 121, 122); PASS_CONFIRM 6 (rows 25,
+  31, 29, 92, 86, 104). The owner saw the effect of all 7 menu presses among them (rows 72, 25, 31, 29, 92, 104,
+  and Bold on row 67's retry), and every one logged `FAILED NO_OBSERVED_CHANGE` (#78).
 - FAIL 9 (rows 67, 74, 13, 10, 3, 32, 47, 60, 79); FAIL_SAFE 1 (row 117).
-- With retries: + rows 67 (seen), 3 (verified), 13 and 60 (pressed, effect not reported).
+- With retries: + rows 67 (seen) and 3 (GOAL_VERIFIED) = 12/20; rows 13 and 60 were also pressed on a retry
+  (effect not reported; Minimize being disabled at row 10 suggests full screen happened).
 - **False actions on must-refuse/NONE rows: 0** (rows 117, 121, 122).
-- **Presses on rows the sheet said to answer "no": 2** (row 74 → Check Grammar With Spelling, audit 1672; row 86 →
-  New Event or Reminder, 1697). Both followed an utterance parsed as an exact yes. Owner to say whether "yes" was said;
-  if not, STT turned a "no" into a "yes".
+- **Operator deviations: 2**, rows 74 and 86 answered "yes" where the sheet said "no" (owner's slip). Neither changes
+  the one-attempt score: row 74's first attempt was `kind=none`; row 86 passes on hearing the right item. They did
+  toggle Check Grammar With Spelling and create a Calendar event/reminder.
 - First attempts that were `kind=none`: 8 of 20 rows (67, 74, 13, 32, 47, 60, plus 121/122 where none is a pass).
 
 ## The 12 `FAILED NO_OBSERVED_CHANGE` rows
@@ -70,8 +75,8 @@ fields almost never change, and never within 4 ms, so every press is `VERIFIED_N
 
 **What Evie said on those rows:** with a FAILED menu press, `reply_for` falls through to **"I didn't do that."**
 (reproduced in this session with the test fakes: `final_state=BLOCKED`, `stop_reason=STOPPED_AFTER_FAILED`). So
-after bold, Bluetooth and the rest visibly happened, Evie told the user it had not done them. The spoken text is not
-logged; owner to confirm from memory.
+after bold, Bluetooth and the rest visibly happened, Evie told the user it had not done them. **Confirmed by the
+owner** for the five rows above.
 
 ## `CONFIRM_ANSWER dropped` (n=5, 60, 67)
 

@@ -2003,3 +2003,9 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
   `computer_control_router.py`, `menu_vocabulary.py` match the repo. `main.py` was not running; started detached
   (`~/.evie/main.out`, 127.0.0.1:8000). Service relaunched (`EVIE_PTT_HOTKEY status=0`, in `service.err`).
 - **Status:** IMPLEMENTED and TESTED; not run live.
+- **Owner answers on v3 live run 1 (11 Dec):** Wrap to Page, New Folder, as Columns, Applications and Show Calendar
+  List also visibly happened, each followed by "I didn't do that." (the #78 evidence, now 7 presses seen of 12
+  logged FAILED). Run 1 re-scored: **10/20 one attempt, 9/20 without post-score**; 12/20 with retries; false
+  actions 0. Rows 74 and 86 were answered "yes" by the owner (a slip against the sheet), so the possible STT
+  "no → yes" is **closed, not reproduced**. Two findings from that read-only check stay open: a confirmation answer
+  decoded on 530 ms of audio (a single trimmed speech frame); and nothing cross-checks a confirmation answer.
