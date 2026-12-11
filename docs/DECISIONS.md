@@ -1909,3 +1909,66 @@ checks that the frozen v2 engine decodes all 26 held-out clips without a failure
 - **Owner ruling (11 Dec):** row 104 also accepts View › Bluetooth, row 106 View › Sound (System Settings' own menu
   commands for those panes). Marked `(post-score)` in `tasks_v3.md`; counted with Amendment 2's rows on their own
   line by `score_v3.py`.
+
+### 78. PROPOSED (not implemented; owner to approve): verify a menu press by the menu's own state and the window tree
+
+- **Evidence (v3 live run 1, 11 Dec, `results_v3_live1.md`):** all 12 `menu_item_select` presses logged `FAILED
+  NO_OBSERVED_CHANGE` (`VERIFIED_NO_CHANGE`), latency 0-4 ms. The owner saw Bold (row 67) and the Bluetooth pane
+  (row 104) happen. Indirect evidence for Enter Full Screen: Minimize was disabled right after (row 10). Evie then
+  said **"I didn't do that."** (`STOPPED_AFTER_FAILED` → `reply_for` fallback; reproduced with fakes).
+- **Cause:** `executor._menu_item_select` compares the pressed item's `read_identity` fields (role, subrole, label,
+  identifier, enabled) immediately before and after `AXPress`. A menu command's effect is elsewhere (the document,
+  the window, the item's checkmark or its title after the menu rebuilds), and nothing waits. Also, if the item
+  cannot be re-read after the press (`None` vs a dict), today's verifier returns VERIFIED on that difference alone.
+- **Proposal:**
+  1. **Before the press**, snapshot: the item's title, enabled, and checkmark (`AXMenuItemMarkChar`, not read
+     today); the front app's window set (identity, count, minimized, full-screen, focused/main); the fingerprint of
+     the focused window (`window_fingerprint`, #1).
+  2. **After the press**, re-read on a short bounded schedule (proposal: about 150 ms, 400 ms, 800 ms; stop at the
+     first signal; numbers to be measured, not claimed):
+     - the item **at the same menu path**: title changed (Show → Hide, Enter → Exit, Pin → Unpin, Wrap to Page →
+       Wrap to Window), checkmark changed, enabled changed;
+     - the **window tree**: a window added, removed, minimized, entering/leaving full screen, focus moved, or the
+       focused window's fingerprint changed.
+  3. Any signal → `VERIFIED`, reason naming it: `MENU_TITLE_CHANGED`, `MENU_MARK_CHANGED`, `MENU_ENABLED_CHANGED`,
+     `WINDOW_SET_CHANGED`, `WINDOW_CHANGED`.
+  4. **No signal → `NOT_VERIFIABLE` (`MENU_NO_SIGNAL`), never FAILED.** Absence of a signal is not evidence the
+     press failed (e.g. Get New Mail with no new mail). The item unreadable after the press, with no window signal,
+     is also `NOT_VERIFIABLE`, never VERIFIED.
+  5. **Never press again** on `NOT_VERIFIABLE` (a second press of a toggle undoes the first: Bold, Show/Hide). The
+     session ends `DONE_UNVERIFIED`, as other unverifiable actions do.
+  6. **What Evie says:** verified → "Done."; `NOT_VERIFIABLE` → **"I pressed it, but I couldn't confirm it
+     worked."** (content-free); "I didn't do that." only when the press did not execute (AX error, stale, blocked).
+  7. AX errors stay FAILED (`execution=ERROR`); the gate, the secure-field re-check and rule 4 (re-observe before the
+     next action) are unchanged. Logs and audit carry the reason code only; no new labels.
+- **Expected effect on the 12 rows (an estimate from what each command does, to be measured live):** title flips:
+  Wrap to Page, Wrap to Window, Enter Full Screen, Pin Note, Show Calendar List; checkmark: Check Grammar With
+  Spelling (and Bold if TextEdit marks it); window tree: New Folder, as Columns, Applications, New Event or
+  Reminder, Bluetooth, Bold (the toolbar's bold segment changes state). Any that show no signal become
+  `NOT_VERIFIABLE`, not FAILED.
+- **Tests to write first** (fake backend in `tests/test_computer_control_executor*.py` style; router reply in
+  `tests/test_menu_vocabulary.py`):
+  1. `test_menu_press_title_flip_verifies`: Show Path Bar → Hide Path Bar at the same path → SUCCESS,
+     `MENU_TITLE_CHANGED`.
+  2. `test_menu_press_checkmark_change_verifies`: mark char none → ✓ → SUCCESS, `MENU_MARK_CHANGED`.
+  3. `test_menu_press_enabled_change_verifies` → SUCCESS, `MENU_ENABLED_CHANGED`.
+  4. `test_menu_press_window_fingerprint_change_verifies`: item unchanged, focused window's targets change →
+     SUCCESS, `WINDOW_CHANGED`.
+  5. `test_menu_press_window_set_change_verifies`: a window added / minimized / full screen → SUCCESS,
+     `WINDOW_SET_CHANGED`.
+  6. `test_menu_press_without_signal_is_not_verifiable_not_failed`: nothing changes in any read → `NOT_VERIFIABLE`
+     `MENU_NO_SIGNAL`; status never FAILED; exactly one press.
+  7. `test_menu_press_late_signal_is_found_and_reads_stop`: signal only on the 2nd re-read → SUCCESS; no 3rd read.
+  8. `test_menu_item_unreadable_after_press_is_not_verified_by_that_alone`: item gone, window unchanged →
+     `NOT_VERIFIABLE` (today: VERIFIED).
+  9. `test_menu_press_ax_error_still_fails`: `AXPress` error → FAILED (unchanged).
+  10. Router/session: `test_unverifiable_menu_press_ends_done_unverified_and_is_not_repeated`: final state
+      `DONE_UNVERIFIED`, one `menu_item_select`, audit row `NOT_VERIFIABLE`/`MENU_NO_SIGNAL`.
+  11. `test_reply_for_menu_press`: verified → "Done."; not verifiable → "I pressed it, but I couldn't confirm it
+      worked."; never "I didn't do that." after an executed press.
+- **Expectation changes:** none known today; any existing test that expects a menu press with an unchanged item to be
+  FAILED will be listed when the tests are written.
+- **Not in #78 (separate findings from the run, for the owner):** `CONFIRM_ANSWER dropped` for answers with extra
+  words ("Yes, yes."); 2 presses after a parsed "yes" on rows the sheet said to answer "no" (74, 86); 11/75
+  `STT_TIMEOUT`; row 80 (known issue, #75d).
+- **Status:** PROPOSED. No code until the owner approves.
